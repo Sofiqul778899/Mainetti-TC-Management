@@ -46,6 +46,24 @@ const MainettiMarkWhite: React.FC = () => (
   </div>
 );
 
+const MainettiMarkDark: React.FC = () => (
+  <div className="inline-flex flex-col items-center select-none">
+    <svg
+      viewBox="0 0 120 44"
+      className="h-11 w-auto"
+      aria-hidden="true"
+    >
+      <rect x="6" y="21" width="8" height="17" fill="#d81b28" />
+      <rect x="33" y="4" width="8" height="34" fill="#d81b28" />
+      <rect x="57" y="4" width="8" height="34" fill="#d81b28" />
+      <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
+    </svg>
+    <span className="mt-1 text-xs font-bold tracking-[0.42em] text-[#081b4b] uppercase">
+      MAINETTI
+    </span>
+  </div>
+);
+
 export const LoginView: React.FC<LoginViewProps> = ({
   authStatus,
   sqlHealth,
@@ -58,8 +76,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const [logoSrc] = useState<string>(() => getMainettiLogo());
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,18 +295,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="p-6 sm:p-8 space-y-5">
             {/* Card Header */}
           <div className="flex flex-col items-center text-center space-y-2.5 pb-4 border-b border-red-100">
-            {logoSrc ? (
-              <img
-                src={logoSrc}
-                alt="Mainetti"
-                referrerPolicy="no-referrer"
-                className="h-14 w-auto object-contain"
-              />
-            ) : (
-              <div className="text-base font-bold tracking-[0.35em] text-[#081b4b] uppercase">
-                MAINETTI
-              </div>
-            )}
+            <MainettiMarkDark />
 
             <div className="space-y-1">
               <h2 className="text-2xl font-bold text-[#081b4b] tracking-tight">

@@ -77,6 +77,7 @@ export interface PurchaseTCBatch {
   totalInward: number;
   currentBalance: number;
   lotNo: string;
+  supplierName?: string;
 }
 
 export interface MassBalanceLedgerEntry {
@@ -335,6 +336,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
   const [ptcStandard, setPtcStandard] = useState<'RCS' | 'GRS'>('RCS');
   const [ptcLotNo, setPtcLotNo] = useState('');
   const [ptcQuantity, setPtcQuantity] = useState('');
+  const [ptcSupplier, setPtcSupplier] = useState('');
 
   // Form states: Output Entry
   const [selectedSourceTc, setSelectedSourceTc] = useState<string>(() => {
@@ -521,7 +523,8 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       standard: ptcStandard,
       totalInward: qty,
       currentBalance: qty,
-      lotNo: cleanLot || 'N/A'
+      lotNo: cleanLot || 'N/A',
+      supplierName: ptcSupplier.trim() || undefined
     };
 
     setPurchaseLedger((prev) => [...prev, newBatch]);
@@ -529,6 +532,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     setPtcNumber('');
     setPtcLotNo('');
     setPtcQuantity('');
+    setPtcSupplier('');
     showToast(`Purchase TC #${cleanTc} (${fmt(qty)} Kg) added successfully!`);
   };
 
@@ -670,22 +674,26 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       return;
     }
 
-    let csv =
-      'ID,Purchase TC No,Standard,Lot No,Opening Stock (Kg),Output Qty (Kg),Input Used (Kg),Process Loss 6% (Kg),Remaining Stock (Kg),Sold Qty (Kg),Sold but not applied for TC yet (Kg),Sold TC Number,Status\n';
+    let csv = `${ledgerData.length},,,,,,,,,,,,,,,,,\n`;
+    csv += `,,,,,,,,,,,,,,,\n`;
+    csv += `Company Name:Mainetti Packaging Bangladesh Pvt. Ltd.,,,,,,,,,,,,,,,,,\n`;
+    csv += `,,,,,,,,,,,,,,,\n`;
+    csv +=
+      'Sr. No.,Purchase TC Number,Name of Standard,On-Hand Purchase Quantity (Net weight in Kgs),Input / Used Qty (Net weight in Kgs),Loss (Kgs),Output Qty (Net weight in Kgs),Material in stock (Kgs),Raw material in process (Kgs),Finish stock in hand (Kgs),Sold but not applied for TC yet (Net weight in Kgs),Sold Qty  (Net weight in Kgs),Sold TC Number,Name of Standard,Remarks,Ref. PI No,Stock,Lot No\n';
 
     ledgerData.forEach((r, i) => {
-      csv += `"${i + 1}","${r.purchaseTc}","${r.standard}","${r.lotNo.replace(/"/g, '""')}","${r.openingQty.toFixed(2)}","${r.outputQty.toFixed(2)}","${r.inputQty.toFixed(2)}","${r.lossQty.toFixed(2)}","${r.remainingStock.toFixed(2)}","${r.soldQty.toFixed(2)}","${r.pendingSoldQty.toFixed(2)}","${r.soldTc}","${r.status}"\n`;
+      csv += `"${i + 1}","${r.purchaseTc}","${r.standard}","${r.openingQty.toFixed(2)}","${r.inputQty.toFixed(2)}","${r.lossQty.toFixed(2)}","${r.outputQty.toFixed(2)}","${r.remainingStock.toFixed(2)}","","","${r.pendingSoldQty.toFixed(2)}","${r.soldQty.toFixed(2)}","${r.soldTc}","${r.standard}","","","","${r.lotNo.replace(/"/g, '""')}"\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Mass_Balance_Compliance_Audit_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `Annual_Mass_Balance___Stock-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    showToast('Mass Balance Audit CSV downloaded successfully!');
+    showToast('Mass Balance official CSV downloaded successfully!');
   };
 
   // 6. Manual auto-save trigger
@@ -1237,6 +1245,19 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
             </div>
 
             <form onSubmit={handlePurchaseSubmit} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Supplier Name <span className="text-slate-400 font-normal">(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Supplier / Mill Name"
+                  value={ptcSupplier}
+                  onChange={(e) => setPtcSupplier(e.target.value)}
+                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Purchase TC Number <span className="text-rose-500">*</span>
