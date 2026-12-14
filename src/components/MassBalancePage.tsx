@@ -28,6 +28,9 @@ import {
   SlidersHorizontal,
   ChevronLeft,
   ChevronRight,
+  Pencil,
+  Table2,
+  LayoutGrid,
 } from 'lucide-react';
 import { PIData } from '../types/tc';
 import { loadFromPersistentStorage } from '../utils/excelParser';
@@ -37,6 +40,18 @@ import {
   saveMassBalanceToSql,
 } from '../utils/sqlApiClient';
 import { ColumnReorderModal, ColumnDef } from './ColumnReorderModal';
+import {
+  PurchaseTCBatch,
+  MassBalanceLedgerEntry,
+  getConsumedInputForPurchaseTc,
+  getLedgerCountForPurchaseTc,
+  recalculateBatchAndLedger,
+  reconcileAfterLedgerDelete,
+  deletePurchaseTcBatch,
+  roundMassKg,
+} from '../utils/massBalanceLogic';
+
+export type { PurchaseTCBatch, MassBalanceLedgerEntry };
 
 export type MassBalanceColumnId =
   | 'purchaseTc'
@@ -69,33 +84,6 @@ export const ALL_MASSBALANCE_COLUMNS: ColumnDef[] = [
 
 const DEFAULT_MASSBALANCE_COLUMN_ORDER = ALL_MASSBALANCE_COLUMNS.map((c) => c.id);
 const STORAGE_KEY_MASSBALANCE_COLUMNS = 'massbalance_column_order_v1';
-
-
-export interface PurchaseTCBatch {
-  tcNo: string;
-  standard: 'RCS' | 'GRS';
-  totalInward: number;
-  currentBalance: number;
-  lotNo: string;
-  supplierName?: string;
-}
-
-export interface MassBalanceLedgerEntry {
-  id: number | string;
-  purchaseTc: string;
-  standard: 'RCS' | 'GRS';
-  lotNo: string;
-  openingQty: number;
-  outputQty: number;
-  inputQty: number;
-  lossQty: number;
-  remainingStock: number;
-  soldQty: number;
-  pendingSoldQty: number;
-  soldTc: string;
-  buyer?: string;
-  status: 'Certified' | 'Pending';
-}
 
 const INITIAL_PURCHASES: PurchaseTCBatch[] = [
   { tcNo: "03512485", standard: "RCS", totalInward: 14375.00, currentBalance: 693.37, lotNo: "60284N:LDPE 60283N:LDPE" },
@@ -321,8 +309,14 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
 
   // Modal Visibility
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
+  const [editingPurchaseTcNo, setEditingPurchaseTcNo] = useState<string | null>(null);
   const [isOutputModalOpen, setIsOutputModalOpen] = useState(false);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+
+  // Purchase TC Materials View & Filter
+  const [purchaseViewMode, setPurchaseViewMode] = useState<'both' | 'table' | 'cards'>('both');
+  const [purchaseSearchQuery, setPurchaseSearchQuery] = useState('');
+  const [confirmDeleteTcNo, setConfirmDeleteTcNo] = useState<string | null>(null);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -331,7 +325,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
   const [soldTcFilter, setSoldTcFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Certified' | 'Pending'>('ALL');
 
-  // Form states: Add Purchase TC
+  // Form states: Add / Edit Purchase TC
   const [ptcNumber, setPtcNumber] = useState('');
   const [ptcStandard, setPtcStandard] = useState<'RCS' | 'GRS'>('RCS');
   const [ptcLotNo, setPtcLotNo] = useState('');
@@ -498,7 +492,47 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     };
   }, [purchaseLedger, ledgerData]);
 
-  // 1. Submit New Purchase TC
+  // Filtered Purchase TC Batches for Purchase TC Register Table & Cards
+  const filteredPurchaseBatches = useMemo(() => {
+    const q = purchaseSearchQuery.toLowerCase().trim();
+    if (!q) return purchaseLedger;
+    return purchaseLedger.filter(
+      (b) =>
+        b.tcNo.toLowerCase().includes(q) ||
+        (b.supplierName && b.supplierName.toLowerCase().includes(q)) ||
+        b.lotNo.toLowerCase().includes(q) ||
+        b.standard.toLowerCase().includes(q)
+    );
+  }, [purchaseLedger, purchaseSearchQuery]);
+
+  // Live preview when editing an existing Purchase TC
+  const editingBatchConsumedInput = useMemo(() => {
+    if (!editingPurchaseTcNo) return 0;
+    return getConsumedInputForPurchaseTc(ledgerData, editingPurchaseTcNo);
+  }, [editingPurchaseTcNo, ledgerData]);
+
+  const openAddPurchaseModal = () => {
+    setEditingPurchaseTcNo(null);
+    setPtcSupplier('');
+    setPtcNumber('');
+    setPtcStandard('RCS');
+    setPtcLotNo('');
+    setPtcQuantity('');
+    setIsPurchaseModalOpen(true);
+  };
+
+  const openEditPurchaseModal = (batch: PurchaseTCBatch) => {
+    setEditingPurchaseTcNo(batch.tcNo);
+    setPtcSupplier(batch.supplierName || '');
+    setPtcNumber(batch.tcNo);
+    setPtcStandard(batch.standard);
+    setPtcLotNo(batch.lotNo === 'N/A' ? '' : batch.lotNo);
+    setPtcQuantity(String(batch.totalInward));
+    setConfirmDeleteTcNo(null);
+    setIsPurchaseModalOpen(true);
+  };
+
+  // 1. Submit New or Edited Purchase TC
   const handlePurchaseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTc = ptcNumber.trim();
@@ -513,6 +547,40 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       showToast('Please enter a valid net weight quantity', true);
       return;
     }
+
+    if (editingPurchaseTcNo) {
+      const result = recalculateBatchAndLedger(purchaseLedger, ledgerData, editingPurchaseTcNo, {
+        tcNo: cleanTc,
+        standard: ptcStandard,
+        lotNo: cleanLot,
+        totalInward: qty,
+        supplierName: ptcSupplier,
+      });
+
+      if (!result.ok) {
+        showToast(result.error, true);
+        return;
+      }
+
+      setPurchaseLedger(result.purchases);
+      setLedgerData(result.ledger);
+      if (selectedSourceTc === editingPurchaseTcNo) {
+        setSelectedSourceTc(cleanTc);
+      }
+      if (purchaseTcFilter === editingPurchaseTcNo) {
+        setPurchaseTcFilter(cleanTc);
+      }
+
+      setIsPurchaseModalOpen(false);
+      setEditingPurchaseTcNo(null);
+      setPtcNumber('');
+      setPtcLotNo('');
+      setPtcQuantity('');
+      setPtcSupplier('');
+      showToast(`Purchase TC #${cleanTc} updated successfully!`);
+      return;
+    }
+
     if (purchaseLedger.some((p) => p.tcNo.toLowerCase() === cleanTc.toLowerCase())) {
       showToast(`Purchase TC #${cleanTc} is already registered!`, true);
       return;
@@ -521,19 +589,41 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     const newBatch: PurchaseTCBatch = {
       tcNo: cleanTc,
       standard: ptcStandard,
-      totalInward: qty,
-      currentBalance: qty,
+      totalInward: roundMassKg(qty),
+      currentBalance: roundMassKg(qty),
       lotNo: cleanLot || 'N/A',
-      supplierName: ptcSupplier.trim() || undefined
+      supplierName: ptcSupplier.trim() || undefined,
     };
 
     setPurchaseLedger((prev) => [...prev, newBatch]);
+    if (!selectedSourceTc) {
+      setSelectedSourceTc(newBatch.tcNo);
+    }
     setIsPurchaseModalOpen(false);
     setPtcNumber('');
     setPtcLotNo('');
     setPtcQuantity('');
     setPtcSupplier('');
     showToast(`Purchase TC #${cleanTc} (${fmt(qty)} Kg) added successfully!`);
+  };
+
+  const handleDeletePurchaseBatch = (tcNo: string) => {
+    const result = deletePurchaseTcBatch(purchaseLedger, ledgerData, tcNo);
+    if (!result.ok) {
+      showToast(result.error, true);
+      setConfirmDeleteTcNo(null);
+      return;
+    }
+
+    setPurchaseLedger(result.purchases);
+    if (selectedSourceTc === tcNo) {
+      setSelectedSourceTc(result.purchases[0]?.tcNo || '');
+    }
+    if (purchaseTcFilter === tcNo) {
+      setPurchaseTcFilter('ALL');
+    }
+    setConfirmDeleteTcNo(null);
+    showToast(`Purchase TC #${tcNo} removed from register.`);
   };
 
   // 2. Submit Output / Issue Entry
@@ -649,21 +739,17 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     showToast(`Sold TC #${cleanSoldTc} assigned! Item certified.`);
   };
 
-  // 4. Delete Ledger Row and restore deducted stock
+  // 4. Delete Ledger Row and restore/reconcile deducted stock
   const deleteLedgerRow = (id: number | string) => {
-    const rowToDelete = ledgerData.find((r) => r.id === id);
-    if (!rowToDelete) return;
-
-    // Restore stock to the source Purchase TC
-    setPurchaseLedger((prev) =>
-      prev.map((p) =>
-        p.tcNo === rowToDelete.purchaseTc
-          ? { ...p, currentBalance: parseFloat((p.currentBalance + rowToDelete.inputQty).toFixed(2)) }
-          : p
-      )
+    const { purchases, ledger, deletedRow } = reconcileAfterLedgerDelete(
+      purchaseLedger,
+      ledgerData,
+      id
     );
+    if (!deletedRow) return;
 
-    setLedgerData((prev) => prev.filter((r) => r.id !== id));
+    setPurchaseLedger(purchases);
+    setLedgerData(ledger);
     showToast('Transaction removed and purchase stock balance restored.');
   };
 
@@ -780,7 +866,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
             {/* Add Purchase TC Button */}
             <button
               type="button"
-              onClick={() => setIsPurchaseModalOpen(true)}
+              onClick={openAddPurchaseModal}
               className="inline-flex items-center space-x-1.5 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium py-1.5 px-2.5 rounded-md border border-slate-300 shadow-2xs transition-colors cursor-pointer"
             >
               <PlusCircle className="w-3.5 h-3.5 text-emerald-600" />
@@ -902,86 +988,349 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
           </div>
         </section>
 
-        {/* Purchase TC Batch Stock Overview (Compact Visual Cards) */}
-        <section className="bg-white rounded-lg border border-slate-200 p-2.5 sm:p-3 shadow-2xs space-y-2">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-            <div className="flex items-center space-x-1.5">
-              <Boxes className="w-4 h-4 text-emerald-600" />
+        {/* Purchase TC Batch Stock Overview & Registered Materials Table */}
+        <section className="bg-white rounded-lg border border-slate-200 p-2.5 sm:p-3 shadow-2xs space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-2">
+            <div className="flex items-center space-x-2">
+              <Boxes className="w-4 h-4 text-emerald-600 shrink-0" />
               <h2 className="text-xs sm:text-sm font-bold text-slate-800">
-                Active Purchase TCs & Stock Utilization
+                Purchase TC Material Register &amp; Stock Utilization
               </h2>
+              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono">
+                {purchaseLedger.length} {purchaseLedger.length === 1 ? 'Batch' : 'Batches'}
+              </span>
             </div>
-            <span className="text-[11px] text-slate-500 font-mono">Live Batch Balances</span>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
-            {purchaseLedger.map((item) => {
-              const used = item.totalInward - item.currentBalance;
-              const usedPct = Math.min(
-                100,
-                Math.max(0, (used / item.totalInward) * 100)
-              ).toFixed(1);
-              const stdColor =
-                item.standard === 'GRS'
-                  ? 'border-purple-200 bg-purple-50/60 text-purple-800'
-                  : 'border-blue-200 bg-blue-50/60 text-blue-800';
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Filter Purchase Batches */}
+              <div className="relative">
+                <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={purchaseSearchQuery}
+                  onChange={(e) => setPurchaseSearchQuery(e.target.value)}
+                  placeholder="Filter TC, Supplier, Lot..."
+                  className="text-[11px] pl-6 pr-2 py-1 bg-white border border-slate-300 rounded-md w-44 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
 
-              const barColor =
-                parseFloat(usedPct) > 90
-                  ? 'bg-rose-500'
-                  : parseFloat(usedPct) > 50
-                  ? 'bg-amber-500'
-                  : 'bg-emerald-500';
-
-              return (
-                <div
-                  key={item.tcNo}
-                  className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-all shadow-2xs"
+              {/* View Mode Switcher */}
+              <div
+                className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5"
+                role="group"
+                aria-label="Purchase TC View Mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => setPurchaseViewMode('both')}
+                  className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    purchaseViewMode === 'both'
+                      ? 'bg-[#0b1b3d] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
                 >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex items-center space-x-1.5">
-                      <span className="font-bold text-xs font-mono text-slate-800">
-                        {item.tcNo}
-                      </span>
-                      <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded font-bold border ${stdColor}`}
-                      >
-                        {item.standard}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      {usedPct}% used
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-200 rounded-full h-1.5 mb-2 overflow-hidden">
-                    <div
-                      className={`${barColor} h-1.5 rounded-full transition-all duration-500`}
-                      style={{ width: `${usedPct}%` }}
-                    />
-                  </div>
-
-                  <div className="flex justify-between items-end text-xs font-mono">
-                    <div>
-                      <span className="text-[9px] text-slate-400 block font-sans">Remaining</span>
-                      <span className="font-bold text-slate-900 text-xs">
-                        {fmt(item.currentBalance)}
-                      </span>{' '}
-                      <span className="text-[9px] text-slate-400">Kg</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[9px] text-slate-400 block font-sans">
-                        Total Inward
-                      </span>
-                      <span className="text-slate-600 font-medium text-xs">
-                        {fmt(item.totalInward)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPurchaseViewMode('table')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    purchaseViewMode === 'table'
+                      ? 'bg-[#0b1b3d] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Table2 className="w-3 h-3" />
+                  <span>Table</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPurchaseViewMode('cards')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    purchaseViewMode === 'cards'
+                      ? 'bg-[#0b1b3d] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LayoutGrid className="w-3 h-3" />
+                  <span>Cards</span>
+                </button>
+              </div>
+            </div>
           </div>
+
+          {/* Utilization Cards */}
+          {purchaseViewMode !== 'table' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
+              {filteredPurchaseBatches.map((item) => {
+                const used = roundMassKg(item.totalInward - item.currentBalance);
+                const usedPct = Math.min(
+                  100,
+                  Math.max(0, item.totalInward > 0 ? (used / item.totalInward) * 100 : 0)
+                ).toFixed(1);
+                const stdColor =
+                  item.standard === 'GRS'
+                    ? 'border-purple-200 bg-purple-50/60 text-purple-800'
+                    : 'border-blue-200 bg-blue-50/60 text-blue-800';
+
+                const barColor =
+                  parseFloat(usedPct) > 90
+                    ? 'bg-rose-500'
+                    : parseFloat(usedPct) > 50
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500';
+
+                return (
+                  <div
+                    key={item.tcNo}
+                    className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-all shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center space-x-1.5 min-w-0">
+                        <span className="font-bold text-xs font-mono text-slate-800 truncate">
+                          {item.tcNo}
+                        </span>
+                        <span
+                          className={`text-[9px] px-1.5 py-0.2 rounded font-bold border shrink-0 ${stdColor}`}
+                        >
+                          {item.standard}
+                        </span>
+                      </div>
+                      <div className="flex items-center space-x-1.5 shrink-0">
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          {usedPct}% used
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openEditPurchaseModal(item)}
+                          className="p-1 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                          title={`Edit Purchase TC ${item.tcNo}`}
+                          aria-label={`Edit Purchase TC ${item.tcNo}`}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {(item.supplierName || item.lotNo) && (
+                      <div className="text-[10px] text-slate-500 truncate mb-1.5" title={`${item.supplierName ? item.supplierName + ' • ' : ''}${item.lotNo}`}>
+                        {item.supplierName ? (
+                          <span className="font-medium text-slate-700">{item.supplierName} &bull; </span>
+                        ) : null}
+                        <span>Lot: {item.lotNo}</span>
+                      </div>
+                    )}
+
+                    <div className="w-full bg-slate-200 rounded-full h-1.5 mb-2 overflow-hidden">
+                      <div
+                        className={`${barColor} h-1.5 rounded-full transition-all duration-500`}
+                        style={{ width: `${usedPct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex justify-between items-end text-xs font-mono">
+                      <div>
+                        <span className="text-[9px] text-slate-400 block font-sans">Remaining</span>
+                        <span className="font-bold text-slate-900 text-xs">
+                          {fmt(item.currentBalance)}
+                        </span>{' '}
+                        <span className="text-[9px] text-slate-400">Kg</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[9px] text-slate-400 block font-sans">
+                          Total Inward
+                        </span>
+                        <span className="text-slate-600 font-medium text-xs">
+                          {fmt(item.totalInward)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Dedicated Purchase TC Materials Register Table */}
+          {purchaseViewMode !== 'cards' && (
+            <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto w-full">
+                <table className="w-full text-left text-xs border-collapse" aria-label="Purchase TC Materials Register">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-600 font-semibold uppercase tracking-wider border-b border-slate-200 whitespace-nowrap text-[10px]">
+                      <th className="py-2 px-2 text-center w-8">#</th>
+                      <th className="py-2 px-2">Purchase TC No</th>
+                      <th className="py-2 px-2">Supplier Name</th>
+                      <th className="py-2 px-2">Std</th>
+                      <th className="py-2 px-2">Lot / Batch No</th>
+                      <th className="py-2 px-2 text-right">Purchased (Kg)</th>
+                      <th className="py-2 px-2 text-right">Used (Kg)</th>
+                      <th className="py-2 px-2 text-right">Remaining (Kg)</th>
+                      <th className="py-2 px-2 w-24">Usage</th>
+                      <th className="py-2 px-2 text-center w-28">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {filteredPurchaseBatches.map((item, idx) => {
+                      const usedQty = roundMassKg(item.totalInward - item.currentBalance);
+                      const usedPctNum = Math.min(
+                        100,
+                        Math.max(0, item.totalInward > 0 ? (usedQty / item.totalInward) * 100 : 0)
+                      );
+                      const linkedCount = getLedgerCountForPurchaseTc(ledgerData, item.tcNo);
+                      const stdClass =
+                        item.standard === 'GRS'
+                          ? 'bg-purple-100 text-purple-800 border-purple-200'
+                          : 'bg-blue-100 text-blue-800 border-blue-200';
+                      const barColor =
+                        usedPctNum > 90
+                          ? 'bg-rose-500'
+                          : usedPctNum > 50
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500';
+
+                      return (
+                        <tr key={item.tcNo} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-2 px-2 text-center text-slate-400 text-[11px]">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-2 font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {item.tcNo}
+                          </td>
+                          <td className="py-2 px-2 text-slate-700 max-w-[140px] truncate" title={item.supplierName || ''}>
+                            {item.supplierName ? (
+                              <span className="font-medium text-slate-800">{item.supplierName}</span>
+                            ) : (
+                              <span className="text-slate-400 italic text-[11px]">— Not Specified —</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2">
+                            <span
+                              className={`inline-block px-1.5 py-0.2 rounded text-[10px] font-bold border ${stdClass}`}
+                            >
+                              {item.standard}
+                            </span>
+                          </td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-700 max-w-[155px] truncate" title={item.lotNo}>
+                            {item.lotNo}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
+                            {fmt(item.totalInward)}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono text-amber-800 font-medium whitespace-nowrap">
+                            {fmt(usedQty)}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
+                            {fmt(item.currentBalance)}
+                          </td>
+                          <td className="py-2 px-2">
+                            <div className="flex items-center space-x-1.5">
+                              <div className="flex-1 bg-slate-200 rounded-full h-1.5 overflow-hidden">
+                                <div
+                                  className={`${barColor} h-1.5 rounded-full`}
+                                  style={{ width: `${usedPctNum.toFixed(1)}%` }}
+                                />
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-600 w-9 text-right">
+                                {usedPctNum.toFixed(1)}%
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-2 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditPurchaseModal(item)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:text-emerald-800 bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded transition-colors cursor-pointer"
+                                title={`Edit ${item.tcNo}`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+
+                              {confirmDeleteTcNo === item.tcNo ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePurchaseBatch(item.tcNo)}
+                                    className="px-1.5 py-1 text-[10px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteTcNo(null)}
+                                    className="px-1.5 py-1 text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (linkedCount > 0) {
+                                      handleDeletePurchaseBatch(item.tcNo);
+                                    } else {
+                                      setConfirmDeleteTcNo(item.tcNo);
+                                    }
+                                  }}
+                                  className={`p-1 rounded border transition-colors cursor-pointer ${
+                                    linkedCount > 0
+                                      ? 'text-slate-300 border-slate-200 hover:text-rose-500'
+                                      : 'text-slate-400 border-slate-200 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200'
+                                  }`}
+                                  title={
+                                    linkedCount > 0
+                                      ? `${linkedCount} ledger row(s) linked — delete ledger rows first`
+                                      : `Delete Purchase TC ${item.tcNo}`
+                                  }
+                                  aria-label={`Delete Purchase TC ${item.tcNo}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredPurchaseBatches.length === 0 && (
+                      <tr>
+                        <td colSpan={10} className="py-6 text-center text-slate-400 text-xs">
+                          No Purchase TC materials match your filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  {filteredPurchaseBatches.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-50 border-t border-slate-200 font-mono text-[11px] font-bold text-slate-800">
+                        <td colSpan={5} className="py-2 px-2 font-sans text-slate-600">
+                          Total ({filteredPurchaseBatches.length} Material Batches)
+                        </td>
+                        <td className="py-2 px-2 text-right">
+                          {fmt(filteredPurchaseBatches.reduce((s, p) => s + p.totalInward, 0))}
+                        </td>
+                        <td className="py-2 px-2 text-right text-amber-800">
+                          {fmt(
+                            filteredPurchaseBatches.reduce(
+                              (s, p) => s + roundMassKg(p.totalInward - p.currentBalance),
+                              0
+                            )
+                          )}
+                        </td>
+                        <td className="py-2 px-2 text-right text-emerald-700">
+                          {fmt(filteredPurchaseBatches.reduce((s, p) => s + p.currentBalance, 0))}
+                        </td>
+                        <td colSpan={2} />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Main Mass Balance Ledger Table Container */}
@@ -1225,19 +1574,28 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       </div>
 
       {/* ========================================================================= */}
-      {/* Modal 1: Register New Purchase TC (Inward Stock)                          */}
+      {/* Modal 1: Register or Edit Purchase TC (Inward Stock)                      */}
       {/* ========================================================================= */}
       {isPurchaseModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden transform transition-all animate-in fade-in duration-150">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div className="flex items-center space-x-2">
-                <FilePlus2 className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-sm font-bold text-slate-800">Add Inward Purchase TC</h3>
+                {editingPurchaseTcNo ? (
+                  <Pencil className="w-5 h-5 text-emerald-600" />
+                ) : (
+                  <FilePlus2 className="w-5 h-5 text-emerald-600" />
+                )}
+                <h3 className="text-sm font-bold text-slate-800">
+                  {editingPurchaseTcNo ? 'Edit Purchase TC Material' : 'Add Inward Purchase TC'}
+                </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setIsPurchaseModalOpen(false)}
+                onClick={() => {
+                  setIsPurchaseModalOpen(false);
+                  setEditingPurchaseTcNo(null);
+                }}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-md cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1309,19 +1667,44 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                 <input
                   type="number"
                   step="0.01"
-                  min="0.01"
+                  min={editingPurchaseTcNo && editingBatchConsumedInput > 0 ? editingBatchConsumedInput : 0.01}
                   required
                   placeholder="e.g. 70500.00"
                   value={ptcQuantity}
                   onChange={(e) => setPtcQuantity(e.target.value)}
                   className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
                 />
+                {editingPurchaseTcNo && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1">
+                    <div className="flex justify-between font-mono">
+                      <span className="text-slate-500 font-sans">Already Consumed Input:</span>
+                      <span className="font-semibold text-amber-800">
+                        {fmt(editingBatchConsumedInput)} Kg
+                      </span>
+                    </div>
+                    <div className="flex justify-between font-mono">
+                      <span className="text-slate-500 font-sans">Updated Remaining Stock:</span>
+                      <span
+                        className={`font-bold ${
+                          (parseFloat(ptcQuantity) || 0) + 0.005 < editingBatchConsumedInput
+                            ? 'text-rose-600'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {fmt(Math.max(0, (parseFloat(ptcQuantity) || 0) - editingBatchConsumedInput))} Kg
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-200 flex justify-end space-x-2">
                 <button
                   type="button"
-                  onClick={() => setIsPurchaseModalOpen(false)}
+                  onClick={() => {
+                    setIsPurchaseModalOpen(false);
+                    setEditingPurchaseTcNo(null);
+                  }}
                   className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancel
@@ -1330,7 +1713,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                   type="submit"
                   className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs cursor-pointer"
                 >
-                  Save Purchase Stock
+                  {editingPurchaseTcNo ? 'Update Purchase TC' : 'Save Purchase Stock'}
                 </button>
               </div>
             </form>
