@@ -51,6 +51,10 @@ import {
   resolveInitialTab,
   normalizeAppSettings,
 } from './utils/appSettings';
+import {
+  AppAppearanceSettings,
+  applyAppearanceToDocument,
+} from './utils/themeEngine';
 import { UploadCloud, FileSpreadsheet, PlusCircle } from 'lucide-react';
 
 export default function App() {
@@ -88,6 +92,13 @@ export default function App() {
   }, []);
 
   const [appSettings, setAppSettings] = useState<AppControlSettings>(() => loadAppSettings());
+  const [previewAppearance, setPreviewAppearance] = useState<AppAppearanceSettings | null>(null);
+  const activeAppearance = previewAppearance ?? appSettings.appearance;
+
+  useEffect(() => {
+    applyAppearanceToDocument(activeAppearance);
+  }, [activeAppearance]);
+
   const [selectedPi, setSelectedPi] = useState<PIData | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => {
     const saved = loadFromPersistentStorage();
@@ -111,7 +122,19 @@ export default function App() {
     }
   };
 
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    try {
+      const saved = localStorage.getItem('mainetti_auth_user_v1');
+      const token = localStorage.getItem('mainetti_auth_token_v1');
+      if (saved && token) {
+        setApiAuthToken(token);
+        return JSON.parse(saved);
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  });
   const [authStatus, setAuthStatus] = useState<AuthStatusInfo | null>(null);
   const [sqlHealth, setSqlHealth] = useState<SqlHealthStatus | null>(null);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState<boolean>(false);
@@ -137,6 +160,12 @@ export default function App() {
   const handleAuthenticated = ({ token, user }: { token: string; user: AuthUser }) => {
     setApiAuthToken(token);
     setAuthUser(user);
+    try {
+      localStorage.setItem('mainetti_auth_token_v1', token);
+      localStorage.setItem('mainetti_auth_user_v1', JSON.stringify(user));
+    } catch {
+      // ignore
+    }
     setAuthStatus((prev) =>
       prev
         ? { ...prev, initialized: true, userCount: Math.max(1, prev.userCount) }
@@ -153,6 +182,12 @@ export default function App() {
     await logoutSessionApi();
     setAuthUser(null);
     setSelectedPi(null);
+    try {
+      localStorage.removeItem('mainetti_auth_token_v1');
+      localStorage.removeItem('mainetti_auth_user_v1');
+    } catch {
+      // ignore
+    }
     const refreshedStatus = await fetchAuthStatus();
     if (refreshedStatus) setAuthStatus(refreshedStatus);
   };
@@ -770,7 +805,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f1f4f8] text-slate-900 flex font-sans">
+    <div id="app-shell-root" className="min-h-screen bg-[#f1f4f8] text-slate-900 flex font-sans">
       {/* Left Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab}
@@ -908,8 +943,15 @@ export default function App() {
           ) : activeTab === 'App Setting' ? (
             <AppSettingsView
               settings={appSettings}
-              onSaveSettings={(next) => setAppSettings(saveAppSettings(next))}
-              onResetSettings={() => setAppSettings(resetAppSettings())}
+              onSaveSettings={(next) => {
+                setPreviewAppearance(null);
+                setAppSettings(saveAppSettings(next));
+              }}
+              onResetSettings={() => {
+                setPreviewAppearance(null);
+                setAppSettings(resetAppSettings());
+              }}
+              onPreviewAppearance={(appearance) => setPreviewAppearance(appearance)}
               isSidebarCollapsed={isSidebarCollapsed}
               onToggleSidebar={handleToggleSidebar}
               piData={piList}

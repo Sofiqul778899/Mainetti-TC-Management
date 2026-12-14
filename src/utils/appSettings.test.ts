@@ -46,7 +46,16 @@ test('resolveInitialTab falls back cleanly for Auto and hidden tabs', () => {
 
 test('buildFullBackupPayload and parseBackupPayload round-trip cleanly and reject invalid JSON', () => {
   const backup = buildFullBackupPayload({
-    appSettings: { ...DEFAULT_APP_SETTINGS, fiscalPeriodLabel: 'FY 2027 · Q2' },
+    appSettings: {
+      ...DEFAULT_APP_SETTINGS,
+      fiscalPeriodLabel: 'FY 2027 · Q2',
+      appearance: {
+        ...DEFAULT_APP_SETTINGS.appearance,
+        presetId: 'midnight-slate',
+        mode: 'dark',
+        fontFamily: 'Outfit',
+      },
+    },
     piData: [{ id: 'pi-1', piNumber: 'MPBL/001/2026' }],
     fileInfo: { fileName: 'test.xlsx' },
     massBalancePurchases: [{ tcNo: '03512485' }],
@@ -57,6 +66,8 @@ test('buildFullBackupPayload and parseBackupPayload round-trip cleanly and rejec
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
     assert.equal(parsed.payload.appSettings.fiscalPeriodLabel, 'FY 2027 · Q2');
+    assert.equal(parsed.payload.appSettings.appearance.presetId, 'midnight-slate');
+    assert.equal(parsed.payload.appSettings.appearance.fontFamily, 'Outfit');
     assert.equal(parsed.payload.piData.length, 1);
     assert.equal(parsed.payload.massBalancePurchases.length, 1);
   }
@@ -67,3 +78,4 @@ test('buildFullBackupPayload and parseBackupPayload round-trip cleanly and rejec
   const wrongVersion = parseBackupPayload(JSON.stringify({ version: 99, piData: [] }));
   assert.equal(wrongVersion.ok, false);
 });
+

@@ -1,3 +1,9 @@
+import {
+  AppAppearanceSettings,
+  DEFAULT_APPEARANCE_SETTINGS,
+  normalizeAppearanceSettings,
+} from './themeEngine';
+
 export const APP_SETTINGS_STORAGE_KEY = 'mainetti_app_control_settings_v1';
 export const APP_SETTINGS_UPDATED_EVENT = 'app_settings_updated';
 
@@ -43,6 +49,7 @@ export interface AppControlSettings {
   hiddenNavTabs: string[];
   declarationThresholdDays: number;
   defaultLossRatePercent: number;
+  appearance: AppAppearanceSettings;
 }
 
 export const DEFAULT_APP_SETTINGS: AppControlSettings = {
@@ -53,11 +60,16 @@ export const DEFAULT_APP_SETTINGS: AppControlSettings = {
   hiddenNavTabs: [],
   declarationThresholdDays: 90,
   defaultLossRatePercent: 6,
+  appearance: { ...DEFAULT_APPEARANCE_SETTINGS },
 };
 
 export function normalizeAppSettings(raw: unknown): AppControlSettings {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_APP_SETTINGS, hiddenNavTabs: [] };
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      hiddenNavTabs: [],
+      appearance: { ...DEFAULT_APPEARANCE_SETTINGS },
+    };
   }
 
   const obj = raw as Record<string, unknown>;
@@ -114,19 +126,34 @@ export function normalizeAppSettings(raw: unknown): AppControlSettings {
     hiddenNavTabs,
     declarationThresholdDays,
     defaultLossRatePercent,
+    appearance: normalizeAppearanceSettings(obj.appearance),
   };
 }
 
 export function loadAppSettings(): AppControlSettings {
   if (typeof localStorage === 'undefined') {
-    return { ...DEFAULT_APP_SETTINGS, hiddenNavTabs: [] };
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      hiddenNavTabs: [],
+      appearance: { ...DEFAULT_APPEARANCE_SETTINGS },
+    };
   }
   try {
     const raw = localStorage.getItem(APP_SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_APP_SETTINGS, hiddenNavTabs: [] };
+    if (!raw) {
+      return {
+        ...DEFAULT_APP_SETTINGS,
+        hiddenNavTabs: [],
+        appearance: { ...DEFAULT_APPEARANCE_SETTINGS },
+      };
+    }
     return normalizeAppSettings(JSON.parse(raw));
   } catch {
-    return { ...DEFAULT_APP_SETTINGS, hiddenNavTabs: [] };
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      hiddenNavTabs: [],
+      appearance: { ...DEFAULT_APPEARANCE_SETTINGS },
+    };
   }
 }
 

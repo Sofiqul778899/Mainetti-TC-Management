@@ -22,7 +22,13 @@ import {
   KeyRound,
   LogOut,
   UserPlus,
+  Palette,
 } from 'lucide-react';
+import { ThemeCustomizerSection } from './ThemeCustomizerSection';
+import {
+  AppAppearanceSettings,
+  DEFAULT_APPEARANCE_SETTINGS,
+} from '../utils/themeEngine';
 import type { PIData, UploadedFileInfo } from '../types/tc';
 import type { SqlHealthStatus, AuthUser } from '../utils/sqlApiClient';
 import {
@@ -78,12 +84,13 @@ MSSQL_ENCRYPT=false
 APP_ADMIN_USERNAME=Sofiqul Islam
 APP_ADMIN_PASSCODE=YOUR_ADMIN_PASSWORD`;
 
-type SettingsSection = 'general' | 'workflow' | 'database' | 'security' | 'branding' | 'backup';
+type SettingsSection = 'general' | 'appearance' | 'workflow' | 'database' | 'security' | 'branding' | 'backup';
 
 interface AppSettingsViewProps {
   settings: AppControlSettings;
   onSaveSettings: (next: AppControlSettings) => void;
   onResetSettings: () => void;
+  onPreviewAppearance?: (appearance: AppAppearanceSettings | null) => void;
   isSidebarCollapsed: boolean;
   onToggleSidebar: () => void;
   piData: PIData[];
@@ -103,6 +110,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   settings,
   onSaveSettings,
   onResetSettings,
+  onPreviewAppearance,
   isSidebarCollapsed,
   onToggleSidebar,
   piData,
@@ -263,6 +271,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   const handleSaveAll = async () => {
     const normalized = normalizeAppSettings(draft);
     onSaveSettings(normalized);
+    onPreviewAppearance?.(null);
     setDraft(normalized);
 
     try {
@@ -275,7 +284,41 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
       await saveAppSettingsToSql(normalized as unknown as Record<string, unknown>);
     }
 
-    showNotice('App settings and workflow rules saved.');
+    showNotice('App settings, theme, and workflow rules saved.');
+  };
+
+  const handleAppearanceDraftChange = (nextAppearance: AppAppearanceSettings) => {
+    setDraft((prev) => ({ ...prev, appearance: nextAppearance }));
+    onPreviewAppearance?.(nextAppearance);
+  };
+
+  const handleSaveThemeOnly = async () => {
+    const normalized = normalizeAppSettings({
+      ...settings,
+      appearance: draft.appearance,
+    });
+    onSaveSettings(normalized);
+    onPreviewAppearance?.(null);
+    setDraft((prev) => ({ ...prev, appearance: normalized.appearance }));
+    if (sqlHealth?.connected) {
+      await saveAppSettingsToSql(normalized as unknown as Record<string, unknown>);
+    }
+    showNotice('Theme colors and font settings saved across the entire app.');
+  };
+
+  const handleResetThemeOnly = async () => {
+    const defaultAppearance = { ...DEFAULT_APPEARANCE_SETTINGS };
+    const normalized = normalizeAppSettings({
+      ...settings,
+      appearance: defaultAppearance,
+    });
+    setDraft((prev) => ({ ...prev, appearance: defaultAppearance }));
+    onPreviewAppearance?.(null);
+    onSaveSettings(normalized);
+    if (sqlHealth?.connected) {
+      await saveAppSettingsToSql(normalized as unknown as Record<string, unknown>);
+    }
+    showNotice('Theme and typography restored to Mainetti Classic defaults.');
   };
 
   const handleToggleModuleVisibility = (tabId: string) => {
@@ -535,6 +578,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
 
   const sections: Array<{ id: SettingsSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'general', label: 'General & Modules', icon: Settings },
+    { id: 'appearance', label: 'Theme & Fonts', icon: Palette },
     { id: 'workflow', label: 'Workflow & SLA', icon: Sliders },
     { id: 'database', label: 'SQL Database', icon: Database },
     { id: 'security', label: 'Users & Security', icon: Users },
@@ -817,7 +861,20 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
         </div>
       )}
 
-      {/* Section 2: Workflow & SLA Rules */}
+      {/* Section 2: Theme & Fonts */}
+      {activeSection === 'appearance' && (
+        <ThemeCustomizerSection
+          appearance={draft.appearance}
+          hasUnsavedChanges={
+            JSON.stringify(draft.appearance) !== JSON.stringify(settings.appearance)
+          }
+          onChangeAppearance={handleAppearanceDraftChange}
+          onSaveTheme={handleSaveThemeOnly}
+          onResetTheme={handleResetThemeOnly}
+        />
+      )}
+
+      {/* Section 3: Workflow & SLA Rules */}
       {activeSection === 'workflow' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
           {/* Declaration & Mass Balance Rules */}

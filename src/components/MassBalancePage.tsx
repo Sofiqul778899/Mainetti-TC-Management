@@ -682,7 +682,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       'Sr. No.,Purchase TC Number,Name of Standard,On-Hand Purchase Quantity (Net weight in Kgs),Input / Used Qty (Net weight in Kgs),Loss (Kgs),Output Qty (Net weight in Kgs),Material in stock (Kgs),Raw material in process (Kgs),Finish stock in hand (Kgs),Sold but not applied for TC yet (Net weight in Kgs),Sold Qty  (Net weight in Kgs),Sold TC Number,Name of Standard,Remarks,Ref. PI No,Stock,Lot No\n';
 
     ledgerData.forEach((r, i) => {
-      csv += `"${i + 1}","${r.purchaseTc}","${r.standard}","${r.openingQty.toFixed(2)}","${r.inputQty.toFixed(2)}","${r.lossQty.toFixed(2)}","${r.outputQty.toFixed(2)}","${r.remainingStock.toFixed(2)}","","","${r.pendingSoldQty.toFixed(2)}","${r.soldQty.toFixed(2)}","${r.soldTc}","${r.standard}","","","","${r.lotNo.replace(/"/g, '""')}"\n`;
+      csv += `${i + 1},"${r.purchaseTc}","${r.standard}",${r.openingQty.toFixed(2)},${r.inputQty.toFixed(2)},${r.lossQty.toFixed(2)},${r.outputQty.toFixed(2)},${r.remainingStock.toFixed(2)},,,${r.pendingSoldQty.toFixed(2)},${r.soldQty.toFixed(2)},"${r.soldTc}","${r.standard}","","","","${r.lotNo.replace(/"/g, '""')}"\n`;
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1247,7 +1247,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
             <form onSubmit={handlePurchaseSubmit} className="p-5 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Supplier Name <span className="text-slate-400 font-normal">(Optional)</span>
+                  Supplier Name
                 </label>
                 <input
                   type="text"

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Lock,
   User,
@@ -28,39 +28,58 @@ interface LoginViewProps {
   onAuthenticated: (result: { token: string; user: AuthUser }) => void;
 }
 
-const MainettiMarkWhite: React.FC = () => (
+interface MainettiMarkProps {
+  logoSrc: string;
+}
+
+const MainettiMarkWhite: React.FC<MainettiMarkProps> = ({ logoSrc }) => (
   <div className="inline-flex flex-col items-start select-none">
-    <svg
-      viewBox="0 0 120 44"
-      className="h-9 w-auto"
-      aria-hidden="true"
-    >
-      <rect x="6" y="21" width="8" height="17" fill="#d81b28" />
-      <rect x="33" y="4" width="8" height="34" fill="#d81b28" />
-      <rect x="57" y="4" width="8" height="34" fill="#d81b28" />
-      <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
-    </svg>
+    {logoSrc ? (
+      <img
+        src={logoSrc}
+        alt="Mainetti"
+        referrerPolicy="no-referrer"
+        className="h-10 w-auto object-contain brightness-0 invert"
+      />
+    ) : (
+      <svg
+        viewBox="0 0 120 44"
+        className="h-9 w-auto"
+        aria-hidden="true"
+      >
+        <rect x="6" y="21" width="8" height="17" fill="#d81b28" />
+        <rect x="33" y="4" width="8" height="34" fill="#d81b28" />
+        <rect x="57" y="4" width="8" height="34" fill="#d81b28" />
+        <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
+      </svg>
+    )}
     <span className="mt-1 text-xs font-semibold tracking-[0.42em] text-slate-200 uppercase">
       MAINETTI
     </span>
   </div>
 );
 
-const MainettiMarkDark: React.FC = () => (
+const MainettiMarkDark: React.FC<MainettiMarkProps> = ({ logoSrc }) => (
   <div className="inline-flex flex-col items-center select-none">
-    <svg
-      viewBox="0 0 120 44"
-      className="h-11 w-auto"
-      aria-hidden="true"
-    >
-      <rect x="6" y="21" width="8" height="17" fill="#d81b28" />
-      <rect x="33" y="4" width="8" height="34" fill="#d81b28" />
-      <rect x="57" y="4" width="8" height="34" fill="#d81b28" />
-      <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
-    </svg>
-    <span className="mt-1 text-xs font-bold tracking-[0.42em] text-[#081b4b] uppercase">
-      MAINETTI
-    </span>
+    {logoSrc ? (
+      <img
+        src={logoSrc}
+        alt="Mainetti"
+        referrerPolicy="no-referrer"
+        className="h-12 w-auto object-contain"
+      />
+    ) : (
+      <svg
+        viewBox="0 0 120 44"
+        className="h-11 w-auto"
+        aria-hidden="true"
+      >
+        <rect x="6" y="21" width="8" height="17" fill="#d81b28" />
+        <rect x="33" y="4" width="8" height="34" fill="#d81b28" />
+        <rect x="57" y="4" width="8" height="34" fill="#d81b28" />
+        <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
+      </svg>
+    )}
   </div>
 );
 
@@ -76,6 +95,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [logoSrc, setLogoSrc] = useState<string>(() => getMainettiLogo());
+
+  useEffect(() => {
+    const handleStorage = () => {
+      setLogoSrc(getMainettiLogo());
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,7 +242,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
         {/* Top & Middle Brand Copy */}
         <div className="relative z-10 max-w-md space-y-6">
-          <MainettiMarkWhite />
+          <MainettiMarkWhite logoSrc={logoSrc} />
 
           <div className="space-y-3 pt-2">
             <div>
@@ -295,7 +323,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="p-6 sm:p-8 space-y-5">
             {/* Card Header */}
           <div className="flex flex-col items-center text-center space-y-2.5 pb-4 border-b border-red-100">
-            <MainettiMarkDark />
+            <MainettiMarkDark logoSrc={logoSrc} />
 
             <div className="space-y-1">
               <h2 className="text-2xl font-bold text-[#081b4b] tracking-tight">

@@ -1,16 +1,261 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--app-font-sans, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  --font-mono: var(--app-font-mono, 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace);
+}
 
 @layer base {
   :root {
-    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --font-mono: 'IBM Plex Mono', monospace;
+    --app-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --app-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    --app-primary: #0b1b3d;
+    --app-primary-hover: #162d59;
+    --app-primary-fg: #ffffff;
+    --app-primary-text: #0b1b3d;
+    --app-accent: #b81420;
+    --app-accent-fg: #ffffff;
+    --app-sidebar-bg: #08152e;
+    --app-sidebar-header: #061024;
+    --app-sidebar-border: #16294d;
+    --app-sidebar-text: #cbd5e1;
+    --app-sidebar-muted: #94a3b8;
+    --app-sidebar-active-bg: #132d5e;
+    --app-sidebar-active-fg: #ffffff;
+    --app-sidebar-hover-bg: rgba(255, 255, 255, 0.08);
+    --app-sidebar-btn-bg: #132c5e;
+    --app-sidebar-btn-border: #254d9b;
+    --app-canvas-bg: #f1f4f8;
+    --app-surface-bg: #ffffff;
+    --app-surface-subtle: #f8fafc;
+    --app-surface-muted: #f1f5f9;
+    --app-border-color: #e2e8f0;
+    --app-border-strong: #cbd5e1;
+    --app-input-bg: #ffffff;
+    --app-text-primary: #0f172a;
+    --app-text-secondary: #334155;
+    --app-text-muted: #64748b;
+    --app-radius-sm: 2px;
+    --app-radius-md: 4px;
+    --font-sans: var(--app-font-sans);
+    --font-mono: var(--app-font-mono);
   }
 
   body {
-    font-family: var(--font-sans);
-    background-color: #f1f4f8;
-    color: #0f172a;
+    font-family: var(--app-font-sans);
+    background-color: var(--app-canvas-bg);
+    color: var(--app-text-primary);
   }
+}
+
+/* Full-app Dynamic Brand & Theme Tokens (preserving printable A4 sheets) */
+#app-shell-root {
+  background-color: var(--app-canvas-bg);
+  color: var(--app-text-primary);
+  font-family: var(--app-font-sans);
+}
+
+#app-shell-root .bg-\[\#0b1b3d\]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: var(--app-primary);
+  color: var(--app-primary-fg);
+}
+
+#app-shell-root .bg-\[\#0b1b3d\]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) .text-white {
+  color: var(--app-primary-fg);
+}
+
+#app-shell-root .hover\:bg-\[\#162d59\]:hover,
+#app-shell-root .hover\:bg-\[\#132c5e\]:hover {
+  background-color: var(--app-primary-hover);
+}
+
+#app-shell-root .text-\[\#0b1b3d\]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+#app-shell-root .text-\[\#1e3a8a\]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  color: var(--app-primary-text);
+}
+
+#app-shell-root .border-\[\#0b1b3d\],
+#app-shell-root .border-l-\[\#0b1b3d\] {
+  border-color: var(--app-primary);
+}
+
+#app-shell-root .focus\:ring-\[\#0b1b3d\]:focus,
+#app-shell-root .focus\:border-\[\#0b1b3d\]:focus,
+#app-shell-root .focus\:border-\[\#1e3a8a\]:focus {
+  --tw-ring-color: var(--app-primary);
+  border-color: var(--app-primary);
+}
+
+/* Custom Canvas / Surface / Text Overrides when user customizes surface or enables Dark Mode */
+html[data-theme-surface-custom="true"] #app-shell-root .bg-white:not(#printable-challan-sheet):not(#printable-declaration-sheet):not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: var(--app-surface-bg);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .bg-\[\#f1f4f8\] {
+  background-color: var(--app-canvas-bg);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root [class*="bg-slate-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: var(--app-surface-subtle);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root [class*="bg-slate-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: var(--app-surface-muted);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .hover\:bg-slate-50:hover,
+html[data-theme-surface-custom="true"] #app-shell-root .hover\:bg-slate-100:hover {
+  background-color: var(--app-surface-muted);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .border-slate-100:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html[data-theme-surface-custom="true"] #app-shell-root .border-slate-200:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html[data-theme-surface-custom="true"] #app-shell-root .border-slate-300:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  border-color: var(--app-border-color);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .divide-slate-100 > :not(:last-child),
+html[data-theme-surface-custom="true"] #app-shell-root .divide-slate-200 > :not(:last-child) {
+  border-color: var(--app-border-color);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .text-slate-900:not(#printable-challan-sheet *):not(#printable-declaration-sheet *):not(.bg-\[\#0b1b3d\] *),
+html[data-theme-surface-custom="true"] #app-shell-root .text-slate-800:not(#printable-challan-sheet *):not(#printable-declaration-sheet *):not(.bg-\[\#0b1b3d\] *) {
+  color: var(--app-text-primary);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .text-slate-700:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html[data-theme-surface-custom="true"] #app-shell-root .text-slate-600:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  color: var(--app-text-secondary);
+}
+
+html[data-theme-surface-custom="true"] #app-shell-root .text-slate-500:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html[data-theme-surface-custom="true"] #app-shell-root .text-slate-400:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  color: var(--app-text-muted);
+}
+
+/* Dark Mode Semantic Status Surface & Text Pairing */
+html.dark #app-shell-root input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html.dark #app-shell-root select,
+html.dark #app-shell-root textarea {
+  background-color: var(--app-input-bg);
+  color: var(--app-text-primary);
+  border-color: var(--app-border-strong);
+}
+
+html.dark #app-shell-root select option {
+  background-color: var(--app-surface-bg);
+  color: var(--app-text-primary);
+}
+
+html.dark #app-shell-root [class*="bg-slate-200"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: var(--app-border-strong);
+}
+
+html.dark #app-shell-root [class*="bg-emerald-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-emerald-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+html.dark #app-shell-root [class*="bg-emerald-200"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-emerald-300"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: rgba(16, 185, 129, 0.28);
+}
+html.dark #app-shell-root .border-emerald-200,
+html.dark #app-shell-root .border-emerald-300,
+html.dark #app-shell-root .border-emerald-400 {
+  border-color: rgba(52, 211, 153, 0.35);
+}
+html.dark #app-shell-root .text-emerald-950,
+html.dark #app-shell-root .text-emerald-900,
+html.dark #app-shell-root .text-emerald-800,
+html.dark #app-shell-root .text-emerald-700,
+html.dark #app-shell-root .text-emerald-600 {
+  color: #6ee7b7;
+}
+
+html.dark #app-shell-root [class*="bg-amber-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-amber-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.dark #app-shell-root .border-amber-200,
+html.dark #app-shell-root .border-amber-300 {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+html.dark #app-shell-root .text-amber-950,
+html.dark #app-shell-root .text-amber-900,
+html.dark #app-shell-root .text-amber-800,
+html.dark #app-shell-root .text-amber-700,
+html.dark #app-shell-root .text-amber-600 {
+  color: #fcd34d;
+}
+
+html.dark #app-shell-root [class*="bg-red-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-red-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-rose-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-rose-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: rgba(244, 63, 94, 0.15);
+}
+html.dark #app-shell-root .border-red-100,
+html.dark #app-shell-root .border-red-200,
+html.dark #app-shell-root .border-red-300,
+html.dark #app-shell-root .border-rose-200,
+html.dark #app-shell-root .border-rose-300 {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+html.dark #app-shell-root .text-red-900,
+html.dark #app-shell-root .text-red-800,
+html.dark #app-shell-root .text-red-700,
+html.dark #app-shell-root .text-red-600,
+html.dark #app-shell-root .text-rose-900,
+html.dark #app-shell-root .text-rose-800,
+html.dark #app-shell-root .text-rose-700,
+html.dark #app-shell-root .text-rose-600 {
+  color: #fda4af;
+}
+
+html.dark #app-shell-root [class*="bg-blue-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-blue-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-indigo-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-indigo-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+html.dark #app-shell-root .border-blue-200,
+html.dark #app-shell-root .border-blue-300,
+html.dark #app-shell-root .border-indigo-200,
+html.dark #app-shell-root .border-indigo-300 {
+  border-color: rgba(96, 165, 250, 0.35);
+}
+html.dark #app-shell-root .text-blue-900,
+html.dark #app-shell-root .text-blue-800,
+html.dark #app-shell-root .text-blue-700,
+html.dark #app-shell-root .text-blue-600,
+html.dark #app-shell-root .text-indigo-900,
+html.dark #app-shell-root .text-indigo-800,
+html.dark #app-shell-root .text-indigo-700,
+html.dark #app-shell-root .text-indigo-600 {
+  color: #a5b4fc;
+}
+
+html.dark #app-shell-root [class*="bg-purple-50"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *),
+html.dark #app-shell-root [class*="bg-purple-100"]:not(#printable-challan-sheet *):not(#printable-declaration-sheet *) {
+  background-color: rgba(168, 85, 247, 0.14);
+}
+html.dark #app-shell-root .text-purple-900,
+html.dark #app-shell-root .text-purple-800,
+html.dark #app-shell-root .text-purple-700,
+html.dark #app-shell-root .text-purple-600 {
+  color: #d8b4fe;
+}
+
+/* Radius Style Propagation */
+html[data-radius-style="balanced"] #app-shell-root .rounded-sm,
+html[data-radius-style="rounded"] #app-shell-root .rounded-sm {
+  border-radius: var(--app-radius-md);
+}
+html[data-radius-style="balanced"] #app-shell-root .rounded-xs,
+html[data-radius-style="rounded"] #app-shell-root .rounded-xs {
+  border-radius: var(--app-radius-sm);
 }
 
 /* Custom compact scrollbar for industrial tables and widgets */
@@ -20,7 +265,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #e2e8f0;
+  background: var(--app-surface-muted);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -34,7 +279,7 @@
 
 .table-scrollbar {
   scrollbar-width: auto;
-  scrollbar-color: #94a3b8 #e2e8f0;
+  scrollbar-color: var(--app-primary) var(--app-surface-muted);
 }
 
 .table-scrollbar::-webkit-scrollbar {
@@ -43,18 +288,18 @@
 }
 
 .table-scrollbar::-webkit-scrollbar-track {
-  background: #f1f5f9;
-  border-top: 1px solid #e2e8f0;
+  background: var(--app-surface-subtle);
+  border-top: 1px solid var(--app-border-color);
 }
 
 .table-scrollbar::-webkit-scrollbar-thumb {
-  background: #0b1b3d;
+  background: var(--app-primary);
   border-radius: 5px;
-  border: 2px solid #f1f5f9;
+  border: 2px solid var(--app-surface-subtle);
 }
 
 .table-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #1e3a8a;
+  background: var(--app-primary-hover);
 }
 
 @media print {
