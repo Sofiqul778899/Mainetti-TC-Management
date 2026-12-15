@@ -50,6 +50,8 @@ import {
   recalculateAfterLedgerEdit,
   deletePurchaseTcBatch,
   roundMassKg,
+  MASS_BALANCE_CSV_FILENAME,
+  buildMassBalanceAuditCsv,
 } from '../utils/massBalanceLogic';
 
 export type { PurchaseTCBatch, MassBalanceLedgerEntry };
@@ -341,11 +343,13 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
   });
   const [userOutputQty, setUserOutputQty] = useState<string>('');
   const [userSoldTC, setUserSoldTC] = useState<string>('');
+  const [userSoldStandard, setUserSoldStandard] = useState<'RCS' | 'GRS'>('RCS');
   const [userLotRef, setUserLotRef] = useState<string>('');
 
   // Form states: Assign Sold TC Modal
   const [assigningRow, setAssigningRow] = useState<MassBalanceLedgerEntry | null>(null);
   const [assignSoldTcInput, setAssignSoldTcInput] = useState('');
+  const [assignSoldStandard, setAssignSoldStandard] = useState<'RCS' | 'GRS'>('RCS');
 
   // Toast feedback state
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
@@ -653,6 +657,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     }
     setUserOutputQty('');
     setUserSoldTC('');
+    setUserSoldStandard('RCS');
     setUserLotRef('');
     setIsOutputModalOpen(true);
   };
@@ -662,6 +667,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     setSelectedSourceTc(row.purchaseTc);
     setUserOutputQty(String(row.outputQty));
     setUserSoldTC(row.soldTc || '');
+    setUserSoldStandard(row.soldStandard || 'RCS');
     setUserLotRef(row.lotNo || '');
     setIsOutputModalOpen(true);
   };
@@ -699,6 +705,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
         purchaseTc: activeSourceTC.tcNo,
         outputQty: outQty,
         soldTc: cleanSoldTc,
+        soldStandard: cleanSoldTc.length > 0 ? userSoldStandard : undefined,
         lotNo: userLotRef.trim(),
         buyer: resolvedBuyer,
         lossRate,
@@ -715,6 +722,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       setEditingLedgerId(null);
       setUserOutputQty('');
       setUserSoldTC('');
+      setUserSoldStandard('RCS');
       setUserLotRef('');
       showToast(
         `Transaction updated! Output ${fmt(outQty)} Kg & stock balance recalculated on TC #${activeSourceTC.tcNo}.`
@@ -762,6 +770,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       soldQty: soldQtyVal,
       pendingSoldQty: pendingSoldQtyVal,
       soldTc: cleanSoldTc,
+      soldStandard: isIssued ? userSoldStandard : undefined,
       buyer: matchedDbTc?.buyer || '',
       status: isIssued ? 'Certified' : 'Pending'
     };
@@ -770,6 +779,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     setIsOutputModalOpen(false);
     setUserOutputQty('');
     setUserSoldTC('');
+    setUserSoldStandard('RCS');
     setUserLotRef('');
     showToast(
       `Output ${fmt(outQty)} Kg saved! Auto deducted ${fmt(inputQty)} Kg from TC #${activeSourceTC.tcNo}.`
@@ -780,6 +790,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
   const openAssignModal = (row: MassBalanceLedgerEntry) => {
     setAssigningRow(row);
     setAssignSoldTcInput('');
+    setAssignSoldStandard(row.soldStandard || 'RCS');
     setIsAssignModalOpen(true);
   };
 
@@ -803,6 +814,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
           ? {
               ...item,
               soldTc: cleanSoldTc,
+              soldStandard: assignSoldStandard,
               soldQty: item.outputQty,
               pendingSoldQty: 0.0,
               buyer: matchedDbTc?.buyer || item.buyer || '',
@@ -837,22 +849,13 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       return;
     }
 
-    let csv = `${ledgerData.length},,,,,,,,,,,,,,,,,\n`;
-    csv += `,,,,,,,,,,,,,,,\n`;
-    csv += `Company Name:Mainetti Packaging Bangladesh Pvt. Ltd.,,,,,,,,,,,,,,,,,\n`;
-    csv += `,,,,,,,,,,,,,,,\n`;
-    csv +=
-      'Sr. No.,Purchase TC Number,Name of Standard,On-Hand Purchase Quantity (Net weight in Kgs),Input / Used Qty (Net weight in Kgs),Loss (Kgs),Output Qty (Net weight in Kgs),Material in stock (Kgs),Raw material in process (Kgs),Finish stock in hand (Kgs),Sold but not applied for TC yet (Net weight in Kgs),Sold Qty  (Net weight in Kgs),Sold TC Number,Name of Standard,Remarks,Ref. PI No,Stock,Lot No\n';
-
-    ledgerData.forEach((r, i) => {
-      csv += `${i + 1},"${r.purchaseTc}","${r.standard}",${r.openingQty.toFixed(2)},${r.inputQty.toFixed(2)},${r.lossQty.toFixed(2)},${r.outputQty.toFixed(2)},${r.remainingStock.toFixed(2)},,,${r.pendingSoldQty.toFixed(2)},${r.soldQty.toFixed(2)},"${r.soldTc}","${r.standard}","","","","${r.lotNo.replace(/"/g, '""')}"\n`;
-    });
+    const csv = buildMassBalanceAuditCsv(ledgerData);
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Annual_Mass_Balance___Stock-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = MASS_BALANCE_CSV_FILENAME;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -2012,23 +2015,39 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                     </div>
                   )}
 
-                  <input
-                    type="text"
-                    list="database-sold-tc-list"
-                    placeholder="e.g. CUC-04754082 (Select above or type to search)"
-                    value={userSoldTC}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setUserSoldTC(val);
-                      const found = availableDatabaseTcs.find(
-                        (t) => t.tcNumber.toLowerCase() === val.toLowerCase()
-                      );
-                      if (found && found.invoiceNumber && !userLotRef) {
-                        setUserLotRef(found.invoiceNumber);
-                      }
-                    }}
-                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
-                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-2">
+                      <input
+                        type="text"
+                        list="database-sold-tc-list"
+                        placeholder="e.g. CUC-04754082 (Select above or type)"
+                        value={userSoldTC}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setUserSoldTC(val);
+                          const found = availableDatabaseTcs.find(
+                            (t) => t.tcNumber.toLowerCase() === val.toLowerCase()
+                          );
+                          if (found && found.invoiceNumber && !userLotRef) {
+                            setUserLotRef(found.invoiceNumber);
+                          }
+                        }}
+                        className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                      />
+                    </div>
+                    <div>
+                      <select
+                        aria-label="Sold TC Standard"
+                        value={userSoldStandard}
+                        onChange={(e) => setUserSoldStandard(e.target.value as 'RCS' | 'GRS')}
+                        className="w-full text-xs py-2 px-2.5 rounded-lg border border-slate-300 bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-semibold"
+                        title="Name of Standard for Sold TC"
+                      >
+                        <option value="RCS">RCS</option>
+                        <option value="GRS">GRS</option>
+                      </select>
+                    </div>
+                  </div>
                   <datalist id="database-sold-tc-list">
                     {availableDatabaseTcs.map((t) => (
                       <option key={t.tcNumber} value={t.tcNumber}>
@@ -2133,15 +2152,30 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                   </div>
                 )}
 
-                <input
-                  type="text"
-                  required
-                  list="assign-database-sold-tc-list"
-                  placeholder="e.g. CUC-04754082 (Select above or type to search)"
-                  value={assignSoldTcInput}
-                  onChange={(e) => setAssignSoldTcInput(e.target.value)}
-                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
-                />
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2">
+                    <input
+                      type="text"
+                      required
+                      list="assign-database-sold-tc-list"
+                      placeholder="e.g. CUC-04754082"
+                      value={assignSoldTcInput}
+                      onChange={(e) => setAssignSoldTcInput(e.target.value)}
+                      className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                    />
+                  </div>
+                  <div>
+                    <select
+                      aria-label="Assign Sold TC Standard"
+                      value={assignSoldStandard}
+                      onChange={(e) => setAssignSoldStandard(e.target.value as 'RCS' | 'GRS')}
+                      className="w-full text-xs py-2 px-2.5 rounded-lg border border-slate-300 bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none font-semibold"
+                    >
+                      <option value="RCS">RCS</option>
+                      <option value="GRS">GRS</option>
+                    </select>
+                  </div>
+                </div>
                 <datalist id="assign-database-sold-tc-list">
                   {availableDatabaseTcs.map((t) => (
                     <option key={t.tcNumber} value={t.tcNumber}>

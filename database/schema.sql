@@ -180,12 +180,17 @@ BEGIN
     sold_qty          DECIMAL(18, 2) NOT NULL DEFAULT 0,
     pending_sold_qty  DECIMAL(18, 2) NOT NULL DEFAULT 0,
     sold_tc           NVARCHAR(100)  NOT NULL DEFAULT N'',
+    sold_standard     NVARCHAR(16)   NULL,
     buyer             NVARCHAR(255)  NULL,
     [status]          NVARCHAR(32)   NOT NULL DEFAULT N'Pending' CHECK ([status] IN ('Certified', 'Pending')),
     sort_order        INT            NOT NULL DEFAULT 0,
     created_at        DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME()
   );
 END
+GO
+
+IF COL_LENGTH(N'dbo.mass_balance_ledger', N'sold_standard') IS NULL
+  ALTER TABLE dbo.mass_balance_ledger ADD [sold_standard] NVARCHAR(16) NULL;
 GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_mb_ledger_purchase_tc' AND object_id = OBJECT_ID(N'dbo.mass_balance_ledger'))

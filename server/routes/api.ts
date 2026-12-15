@@ -70,8 +70,10 @@ async function ensureMassBalanceColumns(pool: sql.ConnectionPool, force = false)
   if (massBalanceColumnsVerified && !force) return;
   const tableCheck = await pool
     .request()
-    .query("SELECT OBJECT_ID(N'dbo.mass_balance_purchases', N'U') AS obj_id");
-  if (!tableCheck.recordset[0]?.obj_id) {
+    .query(
+      "SELECT OBJECT_ID(N'dbo.mass_balance_purchases', N'U') AS p_id, OBJECT_ID(N'dbo.mass_balance_ledger', N'U') AS l_id"
+    );
+  if (!tableCheck.recordset[0]?.p_id || !tableCheck.recordset[0]?.l_id) {
     await ensureSqlServerSchema(pool, true);
   } else {
     const statements = [
@@ -84,6 +86,11 @@ async function ensureMassBalanceColumns(pool: sql.ConnectionPool, force = false)
         table: 'dbo.mass_balance_purchases',
         column: 'shipment_date',
         definition: 'NVARCHAR(32) NULL',
+      }),
+      buildColumnMigrationSql({
+        table: 'dbo.mass_balance_ledger',
+        column: 'sold_standard',
+        definition: 'NVARCHAR(16) NULL',
       }),
     ];
     for (const stmt of statements) {
@@ -784,7 +791,7 @@ router.get('/mass-balance', requireAuth, async (_req: Request, res: Response) =>
       `),
       pool.request().query(`
         SELECT id, purchase_tc, standard, lot_no, opening_qty, output_qty, input_qty,
-               loss_qty, remaining_stock, sold_qty, pending_sold_qty, sold_tc, buyer, [status]
+               loss_qty, remaining_stock, sold_qty, pending_sold_qty, sold_tc, sold_standard, buyer, [status]
         FROM dbo.mass_balance_ledger
         ORDER BY sort_order ASC, created_at ASC
       `),
@@ -834,6 +841,7 @@ router.get('/mass-balance', requireAuth, async (_req: Request, res: Response) =>
       soldQty: Number(r.sold_qty || 0),
       pendingSoldQty: Number(r.pending_sold_qty || 0),
       soldTc: r.sold_tc || '',
+      soldStandard: r.sold_standard === 'GRS' || r.sold_standard === 'RCS' ? r.sold_standard : undefined,
       buyer: r.buyer ?? undefined,
       status: r.status,
     }));
@@ -908,16 +916,17 @@ router.put('/mass-balance', requireAuth, async (req: Request, res: Response) => 
           .input('sold_qty', sql.Decimal(18, 2), toNum(row.soldQty, 0))
           .input('pending_sold_qty', sql.Decimal(18, 2), toNum(row.pendingSoldQty, 0))
           .input('sold_tc', sql.NVarChar(100), toStr(row.soldTc, 100))
+          .input('sold_standard', sql.NVarChar(16), row.soldStandard === 'GRS' || row.soldStandard === 'RCS' ? row.soldStandard : null)
           .input('buyer', sql.NVarChar(255), toOptStr(row.buyer, 255))
           .input('status', sql.NVarChar(32), st)
           .input('sort_order', sql.Int, idx)
           .query(`
             INSERT INTO dbo.mass_balance_ledger (
               id, purchase_tc, standard, lot_no, opening_qty, output_qty, input_qty,
-              loss_qty, remaining_stock, sold_qty, pending_sold_qty, sold_tc, buyer, [status], sort_order
+              loss_qty, remaining_stock, sold_qty, pending_sold_qty, sold_tc, sold_standard, buyer, [status], sort_order
             ) VALUES (
               @id, @purchase_tc, @standard, @lot_no, @opening_qty, @output_qty, @input_qty,
-              @loss_qty, @remaining_stock, @sold_qty, @pending_sold_qty, @sold_tc, @buyer, @status, @sort_order
+              @loss_qty, @remaining_stock, @sold_qty, @pending_sold_qty, @sold_tc, @sold_standard, @buyer, @status, @sort_order
             )
           `);
       }

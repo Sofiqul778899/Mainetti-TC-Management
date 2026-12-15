@@ -21,6 +21,7 @@ export interface MassBalanceLedgerEntry {
   soldQty: number;
   pendingSoldQty: number;
   soldTc: string;
+  soldStandard?: 'RCS' | 'GRS';
   buyer?: string;
   status: 'Certified' | 'Pending';
 }
@@ -190,6 +191,7 @@ export interface LedgerEntryEditInput {
   purchaseTc: string;
   outputQty: number;
   soldTc: string;
+  soldStandard?: 'RCS' | 'GRS';
   lotNo: string;
   buyer?: string;
   lossRate: number;
@@ -263,6 +265,7 @@ export function recalculateAfterLedgerEdit(
     soldQty: isIssued ? outQty : 0,
     pendingSoldQty: isIssued ? 0 : outQty,
     soldTc: cleanSoldTc,
+    soldStandard: isIssued ? (input.soldStandard || oldRow.soldStandard || 'RCS') : undefined,
     buyer: input.buyer !== undefined ? input.buyer : oldRow.buyer,
     status: isIssued ? 'Certified' : 'Pending',
   };
@@ -321,4 +324,22 @@ export function deletePurchaseTcBatch(
     ok: true,
     purchases: purchases.filter((p) => p.tcNo !== tcNo),
   };
+}
+
+export const MASS_BALANCE_CSV_FILENAME = 'Annual_Mass_Balance.csv';
+
+export function buildMassBalanceAuditCsv(ledgerData: MassBalanceLedgerEntry[]): string {
+  let csv = `${ledgerData.length},,,,,,,,,,,,,,,,,\n`;
+  csv += `,,,,,,,,,,,,,,,\n`;
+  csv += `Company Name:Mainetti Packaging Bangladesh Pvt. Ltd.,,,,,,,,,,,,,,,,,\n`;
+  csv += `,,,,,,,,,,,,,,,\n`;
+  csv +=
+    'Sr. No.,Purchase TC Number,Name of Standard,On-Hand Purchase Quantity (Net weight in Kgs),Input / Used Qty (Net weight in Kgs),Loss (Kgs),Output Qty (Net weight in Kgs),Material in stock (Kgs),Raw material in process (Kgs),Finish stock in hand (Kgs),Sold but not applied for TC yet (Net weight in Kgs),Sold Qty  (Net weight in Kgs),Sold TC Number,Name of Standard,Remarks,Ref. PI No,Stock,Lot No\n';
+
+  ledgerData.forEach((r, i) => {
+    const soldStd = r.soldTc ? (r.soldStandard || 'RCS') : '';
+    csv += `${i + 1},"${r.purchaseTc}","${r.standard}",${Number(r.openingQty || 0).toFixed(2)},${Number(r.inputQty || 0).toFixed(2)},${Number(r.lossQty || 0).toFixed(2)},${Number(r.outputQty || 0).toFixed(2)},${Number(r.remainingStock || 0).toFixed(2)},,,${Number(r.pendingSoldQty || 0).toFixed(2)},${Number(r.soldQty || 0).toFixed(2)},"${r.soldTc}","${soldStd}","","","","${(r.lotNo || '').replace(/"/g, '""')}"\n`;
+  });
+
+  return csv;
 }

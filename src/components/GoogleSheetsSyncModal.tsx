@@ -588,17 +588,17 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                     <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                     <div>
                       <h4 className="font-bold text-amber-900 uppercase text-[11px] tracking-wide">
-                        Vercel Domain Authorization Needed in Firebase
+                        Domain Authorization Needed
                       </h4>
                       <p className="text-slate-700 text-[11px] mt-0.5 leading-relaxed">
-                        Firebase blocks authentication from new Vercel domains until added to Authorized Domains.
+                        Authentication from unrecognized host domains is blocked until added to Authorized Domains.
                       </p>
                     </div>
                   </div>
 
                   <div className="bg-white border border-amber-200 rounded p-2.5 space-y-2">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-semibold text-slate-700">Your Current Vercel Domain:</span>
+                      <span className="font-semibold text-slate-700">Your Current Host Domain:</span>
                       <button
                         type="button"
                         onClick={() => {

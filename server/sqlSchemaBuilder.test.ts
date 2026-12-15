@@ -47,6 +47,7 @@ test('getSchemaDdlStatements includes all core tables, indexes, and column auto-
     'all_challan_numbers_json',
     'buyer',
     'shipment_date',
+    'sold_standard',
     'setting_value',
     'password_hash',
   ]) {

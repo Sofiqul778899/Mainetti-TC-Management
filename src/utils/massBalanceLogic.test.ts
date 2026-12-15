@@ -7,6 +7,8 @@ import {
   reconcileAfterLedgerDelete,
   recalculateAfterLedgerEdit,
   deletePurchaseTcBatch,
+  MASS_BALANCE_CSV_FILENAME,
+  buildMassBalanceAuditCsv,
 } from './massBalanceLogic';
 
 const samplePurchases: PurchaseTCBatch[] = [
@@ -189,4 +191,50 @@ test('deletePurchaseTcBatch blocks batches with ledger history and deletes unuse
   if (allowed.ok) {
     assert.equal(allowed.purchases.length, 1);
   }
+});
+
+test('buildMassBalanceAuditCsv exports Annual_Mass_Balance.csv and outputs Sold TC standard as RCS by default', () => {
+  assert.equal(MASS_BALANCE_CSV_FILENAME, 'Annual_Mass_Balance.csv');
+
+  const csv = buildMassBalanceAuditCsv([
+    {
+      id: 10,
+      purchaseTc: '563543453',
+      standard: 'GRS',
+      lotNo: 'LOT-GRS',
+      openingQty: 500,
+      outputQty: 10,
+      inputQty: 10.64,
+      lossQty: 0.64,
+      remainingStock: 489.36,
+      soldQty: 10,
+      pendingSoldQty: 0,
+      soldTc: '3213',
+      status: 'Certified',
+    },
+    {
+      id: 11,
+      purchaseTc: '563543453',
+      standard: 'GRS',
+      lotNo: 'LOT-GRS-2',
+      openingQty: 489.36,
+      outputQty: 20,
+      inputQty: 21.28,
+      lossQty: 1.28,
+      remainingStock: 468.08,
+      soldQty: 20,
+      pendingSoldQty: 0,
+      soldTc: '3214',
+      soldStandard: 'GRS',
+      status: 'Certified',
+    },
+  ]);
+
+  const lines = csv.trim().split('\n');
+  assert.equal(lines.length, 7);
+  // Row 1 (index 5): Purchase Standard = GRS, Sold TC 3213 Standard = RCS
+  assert.ok(lines[5].includes('"563543453","GRS"'));
+  assert.ok(lines[5].includes('"3213","RCS"'));
+  // Row 2 (index 6): Explicit Sold Standard = GRS preserved
+  assert.ok(lines[6].includes('"3214","GRS"'));
 });
