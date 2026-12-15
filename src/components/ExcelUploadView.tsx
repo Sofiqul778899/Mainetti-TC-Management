@@ -31,10 +31,18 @@ import {
 } from '../utils/deliveryReportParser';
 import { mergeExcelDataWithDatabase, SyncReport } from '../utils/dataMerger';
 
+export interface ImportSyncResult {
+  sqlConfigured: boolean;
+  sqlConnected: boolean;
+  sqlSynced: boolean;
+  sqlError?: string;
+  savedCount?: number;
+}
+
 interface ExcelUploadViewProps {
   currentData: PIData[];
   activeFileInfo: UploadedFileInfo | null;
-  onDataImported: (newData: PIData[], fileInfo: UploadedFileInfo) => void;
+  onDataImported: (newData: PIData[], fileInfo: UploadedFileInfo) => Promise<ImportSyncResult | void> | void;
   onClearAllData: () => void;
   onNavigateToDashboard: () => void;
 }
@@ -107,6 +115,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
       setDeliveryReportInfo(fileInfo);
       setDeliveryMatchedLogs(matchedLogs);
 
+      let syncResult: ImportSyncResult | void = undefined;
       if (currentData.length > 0) {
         const effectiveFileInfo: UploadedFileInfo = activeFileInfo || {
           fileName: 'Master Production Report',
@@ -118,12 +127,19 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
           totalCostUsd: updatedPiList.reduce((s, o) => s + (o.tcCost || 0), 0),
         };
         saveToPersistentStorage(updatedPiList, effectiveFileInfo);
-        onDataImported(updatedPiList, effectiveFileInfo);
+        syncResult = await onDataImported(updatedPiList, effectiveFileInfo);
       }
 
-      setSuccessFeedback(
-        `Delivery Report Synced! Extracted PI-wise Last Delivery Challan Number for ${fileInfo.totalPisWithChallan} PIs (${fileInfo.matchedDatabasePis} matched with active TC PIs).`
-      );
+      if (syncResult && syncResult.sqlError) {
+        setErrorMessage(
+          `Delivery Report matched ${fileInfo.totalPisWithChallan} PIs in browser storage, but SQL Server sync failed: ${syncResult.sqlError}`
+        );
+      } else {
+        const sqlBadge = syncResult?.sqlSynced ? ' (Saved to SQL Server)' : '';
+        setSuccessFeedback(
+          `Delivery Report Synced${sqlBadge}! Extracted PI-wise Last Delivery Challan Number for ${fileInfo.totalPisWithChallan} PIs (${fileInfo.matchedDatabasePis} matched with active TC PIs).`
+        );
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to parse the Delivery Report Excel file.');
     } finally {
@@ -134,7 +150,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
     }
   };
 
-  const handleClearDeliveryReport = () => {
+  const handleClearDeliveryReport = async () => {
     clearSavedDeliveryReport();
     setDeliveryReportInfo(null);
     setDeliveryMatchedLogs([]);
@@ -147,7 +163,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
         deliveryCount: undefined,
       }));
       saveToPersistentStorage(cleaned, activeFileInfo);
-      onDataImported(cleaned, activeFileInfo);
+      await onDataImported(cleaned, activeFileInfo);
     }
     setSuccessFeedback('Saved Delivery Report & Last Challan Numbers cleared.');
   };
@@ -211,7 +227,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
 
       setSyncReport(report);
       saveToPersistentStorage(mergedData, fileInfo);
-      onDataImported(mergedData, fileInfo);
+      const syncResult = await onDataImported(mergedData, fileInfo);
 
       const summaryText = [];
       if (report.newAddedCount > 0) summaryText.push(`${report.newAddedCount} new PIs added`);
@@ -219,9 +235,19 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
       if (report.unchangedCount > 0) summaryText.push(`${report.unchangedCount} PIs unchanged`);
       if (report.retainedCount > 0) summaryText.push(`${report.retainedCount} previous PIs retained`);
 
-      setSuccessFeedback(
-        `Sync Complete! Primary Key matching by PI No. Total PIs in database: ${report.totalFinalRecords}. (${summaryText.join(', ')})`
-      );
+      if (syncResult && syncResult.sqlError) {
+        setErrorMessage(
+          `Extracted ${report.totalFinalRecords} PIs in browser (${summaryText.join(', ')}), BUT SQL Server could NOT be updated: ${syncResult.sqlError}. Do not refresh yet—check SQL Server connection or click Sync / Push Local Data to SQL after fixing.`
+        );
+      } else if (syncResult?.sqlSynced) {
+        setSuccessFeedback(
+          `Sync Complete & Saved to SQL Server! Primary Key matching by PI No. Total PIs in SQL Server: ${syncResult.savedCount ?? report.totalFinalRecords}. (${summaryText.join(', ')})`
+        );
+      } else {
+        setSuccessFeedback(
+          `Sync Complete (Browser Storage)! Primary Key matching by PI No. Total PIs in database: ${report.totalFinalRecords}. (${summaryText.join(', ')})`
+        );
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to process the Excel file.');
     } finally {

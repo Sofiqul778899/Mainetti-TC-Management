@@ -31,12 +31,14 @@ import {
   AuthUser,
   AuthStatusInfo,
   fetchAuthStatus,
+  verifySessionApi,
   setApiAuthToken,
   logoutSessionApi,
   fetchSqlHealth,
   initSqlConnection,
   fetchPisFromSql,
   replaceAllPisInSql,
+  replaceAllPisInSqlDetailed,
   updateSinglePiInSql,
   batchUpdatePisInSql,
   clearPisInSql,
@@ -198,6 +200,23 @@ export default function App() {
     let cancelled = false;
 
     async function initLocalDatabaseSync() {
+      // Verify the in-memory/cached Bearer token is still valid on the backend
+      const sessionCheck = await verifySessionApi();
+      if (cancelled) return;
+      if (!sessionCheck.ok && sessionCheck.status === 401) {
+        setApiAuthToken(null);
+        setAuthUser(null);
+        try {
+          localStorage.removeItem('mainetti_auth_token_v1');
+          localStorage.removeItem('mainetti_auth_user_v1');
+        } catch {
+          // ignore
+        }
+        const refreshedStatus = await fetchAuthStatus();
+        if (!cancelled && refreshedStatus) setAuthStatus(refreshedStatus);
+        return;
+      }
+
       const health = await fetchSqlHealth();
       if (cancelled || !health) return;
       setSqlHealth(health);
@@ -339,31 +358,87 @@ export default function App() {
     }
   }, [authUser, activeTab]);
 
-  // Handle Excel file import with merged database records
-  const handleDataImported = (mergedData: PIData[], fileInfo: UploadedFileInfo) => {
+  // Handle Excel file import with merged database records and await SQL Server commit
+  const handleDataImported = async (
+    mergedData: PIData[],
+    fileInfo: UploadedFileInfo | null
+  ): Promise<{
+    sqlConfigured: boolean;
+    sqlConnected: boolean;
+    sqlSynced: boolean;
+    sqlError?: string;
+    savedCount?: number;
+  }> => {
     if (isReadOnly) {
       alert('Your account has Read-Only permissions. Data import is restricted.');
-      return;
+      return {
+        sqlConfigured: Boolean(sqlHealth?.configured),
+        sqlConnected: Boolean(sqlHealth?.connected),
+        sqlSynced: false,
+        sqlError: 'Your account has Read-Only permissions. Data import is restricted.',
+      };
     }
+
     setPiList(mergedData);
     setActiveFileInfo(fileInfo);
     saveToPersistentStorage(mergedData, fileInfo);
-    if (sqlHealth?.connected) {
-      replaceAllPisInSql(mergedData, fileInfo);
-    }
     // Reset filters so all data is visible
     handleResetFilters();
+
+    let liveHealth = sqlHealth;
+    if (!liveHealth?.connected) {
+      const checked = await fetchSqlHealth();
+      if (checked) {
+        liveHealth = checked;
+        setSqlHealth(checked);
+      }
+    }
+
+    if (liveHealth?.connected) {
+      const sqlResult = await replaceAllPisInSqlDetailed(mergedData, fileInfo);
+      if (!sqlResult.ok) {
+        return {
+          sqlConfigured: Boolean(liveHealth.configured),
+          sqlConnected: true,
+          sqlSynced: false,
+          sqlError: sqlResult.error || 'Failed to update SQL Server.',
+        };
+      }
+      return {
+        sqlConfigured: Boolean(liveHealth.configured),
+        sqlConnected: true,
+        sqlSynced: true,
+        savedCount: sqlResult.count ?? mergedData.length,
+      };
+    }
+
+    return {
+      sqlConfigured: Boolean(liveHealth?.configured),
+      sqlConnected: false,
+      sqlSynced: false,
+      sqlError: liveHealth?.configured
+        ? liveHealth.message || 'SQL Server Express is currently unreachable.'
+        : undefined,
+    };
   };
 
   // Clear all data
-  const handleClearAllData = () => {
+  const handleClearAllData = async () => {
     if (isReadOnly) {
       alert('Your account has Read-Only permissions. Clearing data is restricted.');
       return;
     }
     clearPersistentStorage();
-    if (sqlHealth?.connected) {
-      clearPisInSql();
+    let liveHealth = sqlHealth;
+    if (!liveHealth?.connected) {
+      const checked = await fetchSqlHealth();
+      if (checked) {
+        liveHealth = checked;
+        setSqlHealth(checked);
+      }
+    }
+    if (liveHealth?.connected) {
+      await clearPisInSql();
     }
     setPiList([]);
     setActiveFileInfo(null);
@@ -955,13 +1030,8 @@ export default function App() {
               onToggleSidebar={handleToggleSidebar}
               piData={piList}
               activeFileInfo={activeFileInfo}
-              onRestorePiData={(restoredData, restoredFileInfo) => {
-                setPiList(restoredData);
-                setActiveFileInfo(restoredFileInfo);
-                saveToPersistentStorage(restoredData, restoredFileInfo);
-                if (sqlHealth?.connected) {
-                  replaceAllPisInSql(restoredData, restoredFileInfo);
-                }
+              onRestorePiData={async (restoredData, restoredFileInfo) => {
+                await handleDataImported(restoredData, restoredFileInfo);
               }}
               onClearAllPiData={handleClearAllData}
               sqlHealth={sqlHealth}

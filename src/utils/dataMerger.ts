@@ -108,6 +108,7 @@ export function mergeExcelDataWithDatabase(
   });
 
   const matchedExistingIds = new Set<string>();
+  const processedPiIndexMap = new Map<string, number>();
   const mergedDataList: PIData[] = [];
   const changesList: FieldChange[] = [];
 
@@ -119,6 +120,22 @@ export function mergeExcelDataWithDatabase(
   incomingData.forEach((incoming) => {
     const normPi = getNormPi(incoming);
     if (!normPi) return;
+
+    // If this same normalized PI number was already processed in this upload batch,
+    // consolidate any additional items/non-empty fields into that processed entry
+    // rather than inserting a duplicate PI number.
+    const alreadyProcessedIdx = processedPiIndexMap.get(normPi);
+    if (alreadyProcessedIdx !== undefined) {
+      const target = mergedDataList[alreadyProcessedIdx];
+      if (Array.isArray(incoming.productItems) && incoming.productItems.length > 0) {
+        const existingItemIds = new Set((target.productItems || []).map((it) => it.id));
+        const extraItems = incoming.productItems.filter((it) => !existingItemIds.has(it.id));
+        if (extraItems.length > 0) {
+          target.productItems = [...(target.productItems || []), ...extraItems];
+        }
+      }
+      return;
+    }
 
     // 1. Try finding existing match
     let existing: PIData | undefined = undefined;
@@ -171,6 +188,7 @@ export function mergeExcelDataWithDatabase(
         ],
       };
       newRecord.tcStatus = computeAutomatedTcStatus(newRecord);
+      processedPiIndexMap.set(normPi, mergedDataList.length);
       mergedDataList.push(newRecord);
     } else {
       // Mark as matched so it is not processed twice or retained as orphan
@@ -258,6 +276,14 @@ export function mergeExcelDataWithDatabase(
         }
       });
 
+      // Update productItems if incoming report provides line items
+      if (Array.isArray(incoming.productItems) && incoming.productItems.length > 0) {
+        if (!Array.isArray(updatedRecord.productItems) || updatedRecord.productItems.length === 0) {
+          updatedRecord.productItems = incoming.productItems;
+          isChanged = true;
+        }
+      }
+
       if (isChanged) {
         updatedCount++;
         updatedRecord.lastUpdatedDate = currentTimestamp;
@@ -267,11 +293,13 @@ export function mergeExcelDataWithDatabase(
           ...recordChanges,
         ];
         updatedRecord.tcStatus = computeAutomatedTcStatus(updatedRecord);
+        processedPiIndexMap.set(normPi, mergedDataList.length);
         mergedDataList.push(updatedRecord);
       } else {
         unchangedCount++;
         // Even if no values changed, re-compute TC status for certainty
         existing.tcStatus = computeAutomatedTcStatus(existing);
+        processedPiIndexMap.set(normPi, mergedDataList.length);
         mergedDataList.push(existing);
       }
     }
@@ -281,8 +309,13 @@ export function mergeExcelDataWithDatabase(
   let retainedCount = 0;
   existingData.forEach((existing) => {
     if (!matchedExistingIds.has(existing.id)) {
+      const normPi = getNormPi(existing);
+      if (normPi && processedPiIndexMap.has(normPi)) {
+        return;
+      }
       retainedCount++;
       existing.tcStatus = computeAutomatedTcStatus(existing);
+      if (normPi) processedPiIndexMap.set(normPi, mergedDataList.length);
       mergedDataList.push(existing);
     }
   });

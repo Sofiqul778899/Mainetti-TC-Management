@@ -2,6 +2,11 @@ import { Router, Request, Response, NextFunction } from 'express';
 import sql from 'mssql';
 import { ensureSqlServerSchema, getDbHealth, getSqlPool, isTransientSqlError } from '../db.ts';
 import { buildColumnMigrationSql } from '../sqlSchemaBuilder.ts';
+import {
+  chunkArray,
+  makeUniqueTruncatedId,
+  preparePisForSqlPersistence,
+} from '../piPersistenceHelper.ts';
 import type { PIData, PIProductItem, FieldChangeRecord } from '../../src/types/tc.ts';
 import {
   getAuthStatus,
@@ -139,6 +144,90 @@ function parseJsonArray<T>(raw: unknown): T[] {
   }
 }
 
+function bindPiInputs(req: sql.Request, suffix: string, pi: PIData, id: string, piNumber: string): void {
+  req.input(`id${suffix}`, sql.NVarChar(100), id);
+  req.input(`pi_number${suffix}`, sql.NVarChar(100), piNumber);
+  req.input(`customer${suffix}`, sql.NVarChar(255), toStr(pi.customer, 255));
+  req.input(`buyer${suffix}`, sql.NVarChar(255), toStr(pi.buyer, 255));
+  req.input(`order_date${suffix}`, sql.NVarChar(32), toStr(pi.orderDate, 32));
+  req.input(`pi_age_days${suffix}`, sql.Int, Math.trunc(toNum(pi.piAgeDays, 0)));
+  req.input(`tc_status${suffix}`, sql.NVarChar(64), toStr(pi.tcStatus || 'Not Requested', 64));
+  req.input(`tc_cost${suffix}`, sql.Decimal(18, 2), toNum(pi.tcCost, 0));
+  req.input(`payment_status${suffix}`, sql.NVarChar(32), toStr(pi.paymentStatus || 'Pending', 32));
+  req.input(`expected_tc_date${suffix}`, sql.NVarChar(32), toStr(pi.expectedTcDate, 32));
+  req.input(`delivery_status${suffix}`, sql.NVarChar(64), toStr(pi.deliveryStatus || 'Pending Dispatch', 64));
+  req.input(`invoice_number${suffix}`, sql.NVarChar(128), toOptStr(pi.invoiceNumber, 128));
+  req.input(`invoice_date${suffix}`, sql.NVarChar(32), toOptStr(pi.invoiceDate, 32));
+  req.input(`model${suffix}`, sql.NVarChar(255), toOptStr(pi.model, 255));
+  req.input(`standard${suffix}`, sql.NVarChar(64), toStr(pi.standard || 'GRS', 64));
+  req.input(`cert_body${suffix}`, sql.NVarChar(128), toStr(pi.certBody || 'Control Union', 128));
+  req.input(`quantity_pcs${suffix}`, sql.Decimal(18, 2), toNum(pi.quantityPcs, 0));
+  req.input(`order_quantity${suffix}`, sql.Decimal(18, 2), toNum(pi.orderQuantity ?? pi.quantityPcs, 0));
+  req.input(`delivery_quantity${suffix}`, sql.Decimal(18, 2), toNum(pi.deliveryQuantity, 0));
+  req.input(`balance_quantity${suffix}`, sql.Decimal(18, 2), toNum(pi.balanceQuantity, 0));
+  req.input(`product_description${suffix}`, sql.NVarChar(500), toStr(pi.productDescription, 500));
+  req.input(`factory_unit${suffix}`, sql.NVarChar(128), toStr(pi.factoryUnit, 128));
+  req.input(`po_reference${suffix}`, sql.NVarChar(255), toStr(pi.poReference, 255));
+  req.input(`season${suffix}`, sql.NVarChar(64), toStr(pi.season, 64));
+  req.input(`contact_person${suffix}`, sql.NVarChar(255), toOptStr(pi.contactPerson, 255));
+  req.input(`order_status${suffix}`, sql.NVarChar(64), toOptStr(pi.orderStatus, 64));
+  req.input(`attention_reason${suffix}`, sql.NVarChar(500), toOptStr(pi.attentionReason, 500));
+  req.input(`notes${suffix}`, sql.NVarChar(sql.MAX), pi.notes ? String(pi.notes) : null);
+
+  req.input(`last_challan_number${suffix}`, sql.NVarChar(128), toOptStr(pi.lastChallanNumber, 128));
+  req.input(`last_delivery_date${suffix}`, sql.NVarChar(32), toOptStr(pi.lastDeliveryDate, 32));
+  req.input(
+    `all_challan_numbers_json${suffix}`,
+    sql.NVarChar(sql.MAX),
+    Array.isArray(pi.allChallanNumbers) ? JSON.stringify(pi.allChallanNumbers) : null
+  );
+  req.input(`delivery_count${suffix}`, sql.Int, toOptInt(pi.deliveryCount));
+  req.input(`customer_address${suffix}`, sql.NVarChar(500), toOptStr(pi.customerAddress, 500));
+  req.input(`delivery_address${suffix}`, sql.NVarChar(500), toOptStr(pi.deliveryAddress, 500));
+  req.input(`deliver_to_company${suffix}`, sql.NVarChar(255), toOptStr(pi.deliverToCompany, 255));
+  req.input(`delivery_van_no${suffix}`, sql.NVarChar(64), toOptStr(pi.deliveryVanNo, 64));
+
+  req.input(`tc_request_date${suffix}`, sql.NVarChar(32), toOptStr(pi.tcRequestDate, 32));
+  req.input(`received_commercial_doc_date${suffix}`, sql.NVarChar(32), toOptStr(pi.receivedCommercialDocDate, 32));
+  req.input(`draft_tc_date${suffix}`, sql.NVarChar(32), toOptStr(pi.draftTcDate, 32));
+  req.input(`draft_confirmation_date${suffix}`, sql.NVarChar(32), toOptStr(pi.draftConfirmationDate, 32));
+  req.input(`revision_qty${suffix}`, sql.Int, toOptInt(pi.revisionQty) ?? 0);
+  req.input(`final_tc_apply_date${suffix}`, sql.NVarChar(32), toOptStr(pi.finalTcApplyDate, 32));
+  req.input(`final_tc_received_date${suffix}`, sql.NVarChar(32), toOptStr(pi.finalTcReceivedDate, 32));
+  req.input(`tc_number${suffix}`, sql.NVarChar(128), toOptStr(pi.tcNumber, 128));
+
+  req.input(`last_updated_date${suffix}`, sql.NVarChar(64), toOptStr(pi.lastUpdatedDate, 64));
+  req.input(`updated_by${suffix}`, sql.NVarChar(128), toOptStr(pi.updatedBy, 128));
+}
+
+const PI_INSERT_COLUMNS = `
+  id, pi_number, customer, buyer, order_date, pi_age_days, tc_status, tc_cost,
+  payment_status, expected_tc_date, delivery_status, invoice_number, invoice_date,
+  model, standard, cert_body, quantity_pcs, order_quantity, delivery_quantity,
+  balance_quantity, product_description, factory_unit, po_reference, season,
+  contact_person, order_status, attention_reason, notes,
+  last_challan_number, last_delivery_date, all_challan_numbers_json, delivery_count,
+  customer_address, delivery_address, deliver_to_company, delivery_van_no,
+  tc_request_date, received_commercial_doc_date, draft_tc_date, draft_confirmation_date,
+  revision_qty, final_tc_apply_date, final_tc_received_date, tc_number,
+  last_updated_date, updated_by
+`;
+
+function buildPiValueTuple(suffix: string): string {
+  return `(
+    @id${suffix}, @pi_number${suffix}, @customer${suffix}, @buyer${suffix}, @order_date${suffix}, @pi_age_days${suffix}, @tc_status${suffix}, @tc_cost${suffix},
+    @payment_status${suffix}, @expected_tc_date${suffix}, @delivery_status${suffix}, @invoice_number${suffix}, @invoice_date${suffix},
+    @model${suffix}, @standard${suffix}, @cert_body${suffix}, @quantity_pcs${suffix}, @order_quantity${suffix}, @delivery_quantity${suffix},
+    @balance_quantity${suffix}, @product_description${suffix}, @factory_unit${suffix}, @po_reference${suffix}, @season${suffix},
+    @contact_person${suffix}, @order_status${suffix}, @attention_reason${suffix}, @notes${suffix},
+    @last_challan_number${suffix}, @last_delivery_date${suffix}, @all_challan_numbers_json${suffix}, @delivery_count${suffix},
+    @customer_address${suffix}, @delivery_address${suffix}, @deliver_to_company${suffix}, @delivery_van_no${suffix},
+    @tc_request_date${suffix}, @received_commercial_doc_date${suffix}, @draft_tc_date${suffix}, @draft_confirmation_date${suffix},
+    @revision_qty${suffix}, @final_tc_apply_date${suffix}, @final_tc_received_date${suffix}, @tc_number${suffix},
+    @last_updated_date${suffix}, @updated_by${suffix}
+  )`;
+}
+
 async function upsertSinglePiTx(tx: sql.Transaction, pi: PIData): Promise<void> {
   const id = toStr(pi.id, 100).trim();
   const piNumber = toStr(pi.piNumber, 100).trim();
@@ -146,67 +235,24 @@ async function upsertSinglePiTx(tx: sql.Transaction, pi: PIData): Promise<void> 
     throw new Error('Each PI record must include a valid id and piNumber.');
   }
 
-  const req = new sql.Request(tx);
-  req.input('id', sql.NVarChar(100), id);
-  req.input('pi_number', sql.NVarChar(100), piNumber);
-  req.input('customer', sql.NVarChar(255), toStr(pi.customer, 255));
-  req.input('buyer', sql.NVarChar(255), toStr(pi.buyer, 255));
-  req.input('order_date', sql.NVarChar(32), toStr(pi.orderDate, 32));
-  req.input('pi_age_days', sql.Int, Math.trunc(toNum(pi.piAgeDays, 0)));
-  req.input('tc_status', sql.NVarChar(64), toStr(pi.tcStatus || 'Not Requested', 64));
-  req.input('tc_cost', sql.Decimal(18, 2), toNum(pi.tcCost, 0));
-  req.input('payment_status', sql.NVarChar(32), toStr(pi.paymentStatus || 'Pending', 32));
-  req.input('expected_tc_date', sql.NVarChar(32), toStr(pi.expectedTcDate, 32));
-  req.input('delivery_status', sql.NVarChar(64), toStr(pi.deliveryStatus || 'Pending Dispatch', 64));
-  req.input('invoice_number', sql.NVarChar(128), toOptStr(pi.invoiceNumber, 128));
-  req.input('invoice_date', sql.NVarChar(32), toOptStr(pi.invoiceDate, 32));
-  req.input('model', sql.NVarChar(255), toOptStr(pi.model, 255));
-  req.input('standard', sql.NVarChar(64), toStr(pi.standard || 'GRS', 64));
-  req.input('cert_body', sql.NVarChar(128), toStr(pi.certBody || 'Control Union', 128));
-  req.input('quantity_pcs', sql.Decimal(18, 2), toNum(pi.quantityPcs, 0));
-  req.input('order_quantity', sql.Decimal(18, 2), toNum(pi.orderQuantity ?? pi.quantityPcs, 0));
-  req.input('delivery_quantity', sql.Decimal(18, 2), toNum(pi.deliveryQuantity, 0));
-  req.input('balance_quantity', sql.Decimal(18, 2), toNum(pi.balanceQuantity, 0));
-  req.input('product_description', sql.NVarChar(500), toStr(pi.productDescription, 500));
-  req.input('factory_unit', sql.NVarChar(128), toStr(pi.factoryUnit, 128));
-  req.input('po_reference', sql.NVarChar(255), toStr(pi.poReference, 255));
-  req.input('season', sql.NVarChar(64), toStr(pi.season, 64));
-  req.input('contact_person', sql.NVarChar(255), toOptStr(pi.contactPerson, 255));
-  req.input('order_status', sql.NVarChar(64), toOptStr(pi.orderStatus, 64));
-  req.input('attention_reason', sql.NVarChar(500), toOptStr(pi.attentionReason, 500));
-  req.input('notes', sql.NVarChar(sql.MAX), pi.notes ? String(pi.notes) : null);
+  // Safely resolve existing row without MERGE multi-row ambiguity
+  const matchByPi = await new sql.Request(tx)
+    .input('pi_number', sql.NVarChar(100), piNumber)
+    .query('SELECT id FROM dbo.proforma_invoices WHERE pi_number = @pi_number');
 
-  req.input('last_challan_number', sql.NVarChar(128), toOptStr(pi.lastChallanNumber, 128));
-  req.input('last_delivery_date', sql.NVarChar(32), toOptStr(pi.lastDeliveryDate, 32));
-  req.input(
-    'all_challan_numbers_json',
-    sql.NVarChar(sql.MAX),
-    Array.isArray(pi.allChallanNumbers) ? JSON.stringify(pi.allChallanNumbers) : null
-  );
-  req.input('delivery_count', sql.Int, toOptInt(pi.deliveryCount));
-  req.input('customer_address', sql.NVarChar(500), toOptStr(pi.customerAddress, 500));
-  req.input('delivery_address', sql.NVarChar(500), toOptStr(pi.deliveryAddress, 500));
-  req.input('deliver_to_company', sql.NVarChar(255), toOptStr(pi.deliverToCompany, 255));
-  req.input('delivery_van_no', sql.NVarChar(64), toOptStr(pi.deliveryVanNo, 64));
+  let persistedPiId: string | null = matchByPi.recordset[0]?.id || null;
+  if (!persistedPiId) {
+    const matchById = await new sql.Request(tx)
+      .input('id', sql.NVarChar(100), id)
+      .query('SELECT id FROM dbo.proforma_invoices WHERE id = @id');
+    persistedPiId = matchById.recordset[0]?.id || null;
+  }
 
-  req.input('tc_request_date', sql.NVarChar(32), toOptStr(pi.tcRequestDate, 32));
-  req.input('received_commercial_doc_date', sql.NVarChar(32), toOptStr(pi.receivedCommercialDocDate, 32));
-  req.input('draft_tc_date', sql.NVarChar(32), toOptStr(pi.draftTcDate, 32));
-  req.input('draft_confirmation_date', sql.NVarChar(32), toOptStr(pi.draftConfirmationDate, 32));
-  req.input('revision_qty', sql.Int, toOptInt(pi.revisionQty) ?? 0);
-  req.input('final_tc_apply_date', sql.NVarChar(32), toOptStr(pi.finalTcApplyDate, 32));
-  req.input('final_tc_received_date', sql.NVarChar(32), toOptStr(pi.finalTcReceivedDate, 32));
-  req.input('tc_number', sql.NVarChar(128), toOptStr(pi.tcNumber, 128));
-
-  req.input('last_updated_date', sql.NVarChar(64), toOptStr(pi.lastUpdatedDate, 64));
-  req.input('updated_by', sql.NVarChar(128), toOptStr(pi.updatedBy, 128));
-
-  await req.query(`
-    MERGE dbo.proforma_invoices AS target
-    USING (SELECT @id AS id) AS src
-    ON (target.id = src.id OR target.pi_number = @pi_number)
-    WHEN MATCHED THEN
-      UPDATE SET
+  if (persistedPiId) {
+    const updateReq = new sql.Request(tx);
+    bindPiInputs(updateReq, '', pi, persistedPiId, piNumber);
+    await updateReq.query(`
+      UPDATE dbo.proforma_invoices SET
         pi_number = @pi_number,
         customer = @customer,
         buyer = @buyer,
@@ -253,72 +299,67 @@ async function upsertSinglePiTx(tx: sql.Transaction, pi: PIData): Promise<void> 
         last_updated_date = @last_updated_date,
         updated_by = @updated_by,
         updated_at = SYSUTCDATETIME()
-    WHEN NOT MATCHED THEN
-      INSERT (
-        id, pi_number, customer, buyer, order_date, pi_age_days, tc_status, tc_cost,
-        payment_status, expected_tc_date, delivery_status, invoice_number, invoice_date,
-        model, standard, cert_body, quantity_pcs, order_quantity, delivery_quantity,
-        balance_quantity, product_description, factory_unit, po_reference, season,
-        contact_person, order_status, attention_reason, notes,
-        last_challan_number, last_delivery_date, all_challan_numbers_json, delivery_count,
-        customer_address, delivery_address, deliver_to_company, delivery_van_no,
-        tc_request_date, received_commercial_doc_date, draft_tc_date, draft_confirmation_date,
-        revision_qty, final_tc_apply_date, final_tc_received_date, tc_number,
-        last_updated_date, updated_by
-      )
-      VALUES (
-        @id, @pi_number, @customer, @buyer, @order_date, @pi_age_days, @tc_status, @tc_cost,
-        @payment_status, @expected_tc_date, @delivery_status, @invoice_number, @invoice_date,
-        @model, @standard, @cert_body, @quantity_pcs, @order_quantity, @delivery_quantity,
-        @balance_quantity, @product_description, @factory_unit, @po_reference, @season,
-        @contact_person, @order_status, @attention_reason, @notes,
-        @last_challan_number, @last_delivery_date, @all_challan_numbers_json, @delivery_count,
-        @customer_address, @delivery_address, @deliver_to_company, @delivery_van_no,
-        @tc_request_date, @received_commercial_doc_date, @draft_tc_date, @draft_confirmation_date,
-        @revision_qty, @final_tc_apply_date, @final_tc_received_date, @tc_number,
-        @last_updated_date, @updated_by
-      );
-  `);
+      WHERE id = @id
+    `);
+  } else {
+    persistedPiId = id;
+    const insertReq = new sql.Request(tx);
+    bindPiInputs(insertReq, '', pi, persistedPiId, piNumber);
+    await insertReq.query(`
+      INSERT INTO dbo.proforma_invoices (${PI_INSERT_COLUMNS})
+      VALUES ${buildPiValueTuple('')}
+    `);
+  }
 
-  // Resolve persisted id (in case matched by pi_number)
-  const idRes = await new sql.Request(tx)
-    .input('pi_number', sql.NVarChar(100), piNumber)
-    .query('SELECT id FROM dbo.proforma_invoices WHERE pi_number = @pi_number');
-  const persistedPiId: string = idRes.recordset[0]?.id || id;
-
-  // Replace product items for this PI
+  // Replace product items for this PI with strictly unique IDs
   await new sql.Request(tx)
     .input('pi_id', sql.NVarChar(100), persistedPiId)
     .query('DELETE FROM dbo.pi_product_items WHERE pi_id = @pi_id');
 
-  if (Array.isArray(pi.productItems)) {
-    for (let idx = 0; idx < pi.productItems.length; idx++) {
-      const item = pi.productItems[idx];
-      const itemId = toStr(item.id || `${persistedPiId}_item_${idx}`, 120);
+  if (Array.isArray(pi.productItems) && pi.productItems.length > 0) {
+    const usedItemIds = new Set<string>();
+    const normalizedItems = pi.productItems
+      .filter((item) => item && typeof item === 'object')
+      .map((item, idx) => ({
+        item,
+        itemId: makeUniqueTruncatedId(
+          String(item.id || '').trim(),
+          `${persistedPiId}_item_${idx + 1}`,
+          120,
+          usedItemIds
+        ),
+        slNo: toOptInt(item.slNo) ?? idx + 1,
+      }));
+
+    for (const batch of chunkArray(normalizedItems, 100)) {
       const itemReq = new sql.Request(tx);
-      itemReq.input('id', sql.NVarChar(120), itemId);
-      itemReq.input('pi_id', sql.NVarChar(100), persistedPiId);
-      itemReq.input('sl_no', sql.Int, toOptInt(item.slNo) ?? idx + 1);
-      itemReq.input('style_no', sql.NVarChar(255), toStr(item.styleNo, 255));
-      itemReq.input('model_product', sql.NVarChar(255), toStr(item.modelProduct, 255));
-      itemReq.input('width', sql.NVarChar(64), toOptStr(item.width, 64));
-      itemReq.input('length', sql.NVarChar(64), toOptStr(item.length, 64));
-      itemReq.input('gusset', sql.NVarChar(64), toOptStr(item.gusset, 64));
-      itemReq.input('flap', sql.NVarChar(64), toOptStr(item.flap, 64));
-      itemReq.input('order_qty', sql.Decimal(18, 2), toNum(item.orderQty, 0));
-      itemReq.input('delivery_qty', sql.Decimal(18, 2), toNum(item.deliveryQty, 0));
-      itemReq.input('pkt_box', sql.NVarChar(64), toOptStr(item.pktBox, 64));
-      itemReq.input('balance_qty', sql.NVarChar(64), toOptStr(item.balanceQty, 64));
-      itemReq.input('pi_number', sql.NVarChar(100), toOptStr(item.piNumber || piNumber, 100));
+      const tuples: string[] = [];
+      batch.forEach(({ item, itemId, slNo }, bIdx) => {
+        const s = `_${bIdx}`;
+        itemReq.input(`id${s}`, sql.NVarChar(120), itemId);
+        itemReq.input(`pi_id${s}`, sql.NVarChar(100), persistedPiId!);
+        itemReq.input(`sl_no${s}`, sql.Int, slNo);
+        itemReq.input(`style_no${s}`, sql.NVarChar(255), toStr(item.styleNo, 255));
+        itemReq.input(`model_product${s}`, sql.NVarChar(255), toStr(item.modelProduct, 255));
+        itemReq.input(`width${s}`, sql.NVarChar(64), toOptStr(item.width, 64));
+        itemReq.input(`length${s}`, sql.NVarChar(64), toOptStr(item.length, 64));
+        itemReq.input(`gusset${s}`, sql.NVarChar(64), toOptStr(item.gusset, 64));
+        itemReq.input(`flap${s}`, sql.NVarChar(64), toOptStr(item.flap, 64));
+        itemReq.input(`order_qty${s}`, sql.Decimal(18, 2), toNum(item.orderQty, 0));
+        itemReq.input(`delivery_qty${s}`, sql.Decimal(18, 2), toNum(item.deliveryQty, 0));
+        itemReq.input(`pkt_box${s}`, sql.NVarChar(64), toOptStr(item.pktBox, 64));
+        itemReq.input(`balance_qty${s}`, sql.NVarChar(64), toOptStr(item.balanceQty, 64));
+        itemReq.input(`pi_number${s}`, sql.NVarChar(100), toOptStr(item.piNumber || piNumber, 100));
+        tuples.push(
+          `(@id${s}, @pi_id${s}, @sl_no${s}, @style_no${s}, @model_product${s}, @width${s}, @length${s}, @gusset${s}, @flap${s}, @order_qty${s}, @delivery_qty${s}, @pkt_box${s}, @balance_qty${s}, @pi_number${s})`
+        );
+      });
 
       await itemReq.query(`
         INSERT INTO dbo.pi_product_items (
           id, pi_id, sl_no, style_no, model_product, width, length, gusset, flap,
           order_qty, delivery_qty, pkt_box, balance_qty, pi_number
-        ) VALUES (
-          @id, @pi_id, @sl_no, @style_no, @model_product, @width, @length, @gusset, @flap,
-          @order_qty, @delivery_qty, @pkt_box, @balance_qty, @pi_number
-        )
+        ) VALUES ${tuples.join(', ')}
       `);
     }
   }
@@ -328,18 +369,32 @@ async function upsertSinglePiTx(tx: sql.Transaction, pi: PIData): Promise<void> 
     .input('pi_id', sql.NVarChar(100), persistedPiId)
     .query('DELETE FROM dbo.pi_change_history WHERE pi_id = @pi_id');
 
-  if (Array.isArray(pi.changeHistory)) {
-    for (const h of pi.changeHistory) {
+  if (Array.isArray(pi.changeHistory) && pi.changeHistory.length > 0) {
+    const validHistory = pi.changeHistory.filter((h) => h && typeof h === 'object');
+    for (const batch of chunkArray(validHistory, 250)) {
       const hReq = new sql.Request(tx);
-      hReq.input('pi_id', sql.NVarChar(100), persistedPiId);
-      hReq.input('timestamp', sql.NVarChar(64), toStr(h.timestamp, 64));
-      hReq.input('field_label', sql.NVarChar(128), toStr(h.fieldLabel, 128));
-      hReq.input('old_value', sql.NVarChar(sql.MAX), h.oldValue !== undefined && h.oldValue !== null ? String(h.oldValue) : null);
-      hReq.input('new_value', sql.NVarChar(sql.MAX), h.newValue !== undefined && h.newValue !== null ? String(h.newValue) : null);
+      const tuples: string[] = [];
+      batch.forEach((h, bIdx) => {
+        const s = `_${bIdx}`;
+        hReq.input(`pi_id${s}`, sql.NVarChar(100), persistedPiId!);
+        hReq.input(`timestamp${s}`, sql.NVarChar(64), toStr(h.timestamp, 64));
+        hReq.input(`field_label${s}`, sql.NVarChar(128), toStr(h.fieldLabel, 128));
+        hReq.input(
+          `old_value${s}`,
+          sql.NVarChar(sql.MAX),
+          h.oldValue !== undefined && h.oldValue !== null ? String(h.oldValue) : null
+        );
+        hReq.input(
+          `new_value${s}`,
+          sql.NVarChar(sql.MAX),
+          h.newValue !== undefined && h.newValue !== null ? String(h.newValue) : null
+        );
+        tuples.push(`(@pi_id${s}, @timestamp${s}, @field_label${s}, @old_value${s}, @new_value${s})`);
+      });
 
       await hReq.query(`
         INSERT INTO dbo.pi_change_history (pi_id, [timestamp], field_label, old_value, new_value)
-        VALUES (@pi_id, @timestamp, @field_label, @old_value, @new_value)
+        VALUES ${tuples.join(', ')}
       `);
     }
   }
@@ -499,8 +554,8 @@ router.get('/pis', requireAuth, async (_req: Request, res: Response) => {
     return;
   }
 
-  try {
-    const [piRes, itemsRes, historyRes, fileInfoRes] = await Promise.all([
+  const runPiSelect = () =>
+    Promise.all([
       pool.request().query(`
         SELECT
           id, pi_number, customer, buyer, order_date, pi_age_days, tc_status, tc_cost,
@@ -532,6 +587,20 @@ router.get('/pis', requireAuth, async (_req: Request, res: Response) => {
         .input('key', sql.NVarChar(128), 'active_file_info')
         .query('SELECT setting_value FROM dbo.app_settings WHERE setting_key = @key'),
     ]);
+
+  try {
+    let queryResults;
+    try {
+      queryResults = await runPiSelect();
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        await ensureSqlServerSchema(pool, true);
+        queryResults = await runPiSelect();
+      } else {
+        throw err;
+      }
+    }
+    const [piRes, itemsRes, historyRes, fileInfoRes] = queryResults;
 
     const itemsMap = new Map<string, PIProductItem[]>();
     for (const row of itemsRes.recordset) {
@@ -646,42 +715,143 @@ router.put('/pis/replace-all', requireAuth, async (req: Request, res: Response) 
     return;
   }
 
-  const tx = new sql.Transaction(pool);
-  try {
-    await tx.begin();
+  const prepared = preparePisForSqlPersistence(data as PIData[]);
 
-    // Clear existing PIs (child items & history cascade)
-    await new sql.Request(tx).query('DELETE FROM dbo.proforma_invoices');
-
-    for (const pi of data as PIData[]) {
-      await upsertSinglePiTx(tx, pi);
-    }
-
-    if (fileInfo) {
-      await new sql.Request(tx)
-        .input('key', sql.NVarChar(128), 'active_file_info')
-        .input('val', sql.NVarChar(sql.MAX), JSON.stringify(fileInfo))
-        .query(`
-          MERGE dbo.app_settings AS target
-          USING (SELECT @key AS setting_key) AS src
-          ON (target.setting_key = src.setting_key)
-          WHEN MATCHED THEN
-            UPDATE SET setting_value = @val, updated_at = SYSUTCDATETIME()
-          WHEN NOT MATCHED THEN
-            INSERT (setting_key, setting_value) VALUES (@key, @val);
-        `);
-    }
-
-    await tx.commit();
-    res.json({ ok: true, count: data.length });
-  } catch (err) {
+  const executeReplaceTx = async () => {
+    const tx = new sql.Transaction(pool);
     try {
-      await tx.rollback();
-    } catch {
-      // ignore rollback error
+      await tx.begin();
+
+      // Clear child tables explicitly before parent to avoid large cascade lock overhead
+      await new sql.Request(tx).query('DELETE FROM dbo.pi_product_items');
+      await new sql.Request(tx).query('DELETE FROM dbo.pi_change_history');
+      await new sql.Request(tx).query('DELETE FROM dbo.proforma_invoices');
+
+      // Multi-row parameterized INSERTs (35 PIs * 46 params = 1,610 params < 2,100 limit)
+      for (const batch of chunkArray(prepared.pis, 35)) {
+        const piReq = new sql.Request(tx);
+        const tuples: string[] = [];
+        batch.forEach((pi, bIdx) => {
+          const suffix = `_${bIdx}`;
+          bindPiInputs(piReq, suffix, pi, pi.id, pi.piNumber);
+          tuples.push(buildPiValueTuple(suffix));
+        });
+        await piReq.query(`
+          INSERT INTO dbo.proforma_invoices (${PI_INSERT_COLUMNS})
+          VALUES ${tuples.join(', ')}
+        `);
+      }
+
+      // Multi-row parameterized INSERTs for product items (120 * 14 = 1,680 params)
+      for (const batch of chunkArray(prepared.productItems, 120)) {
+        const itemReq = new sql.Request(tx);
+        const tuples: string[] = [];
+        batch.forEach((item, bIdx) => {
+          const s = `_${bIdx}`;
+          itemReq.input(`id${s}`, sql.NVarChar(120), item.id);
+          itemReq.input(`pi_id${s}`, sql.NVarChar(100), item.piId);
+          itemReq.input(`sl_no${s}`, sql.Int, item.slNo);
+          itemReq.input(`style_no${s}`, sql.NVarChar(255), toStr(item.styleNo, 255));
+          itemReq.input(`model_product${s}`, sql.NVarChar(255), toStr(item.modelProduct, 255));
+          itemReq.input(`width${s}`, sql.NVarChar(64), toOptStr(item.width, 64));
+          itemReq.input(`length${s}`, sql.NVarChar(64), toOptStr(item.length, 64));
+          itemReq.input(`gusset${s}`, sql.NVarChar(64), toOptStr(item.gusset, 64));
+          itemReq.input(`flap${s}`, sql.NVarChar(64), toOptStr(item.flap, 64));
+          itemReq.input(`order_qty${s}`, sql.Decimal(18, 2), toNum(item.orderQty, 0));
+          itemReq.input(`delivery_qty${s}`, sql.Decimal(18, 2), toNum(item.deliveryQty, 0));
+          itemReq.input(`pkt_box${s}`, sql.NVarChar(64), toOptStr(item.pktBox, 64));
+          itemReq.input(`balance_qty${s}`, sql.NVarChar(64), toOptStr(item.balanceQty, 64));
+          itemReq.input(`pi_number${s}`, sql.NVarChar(100), toOptStr(item.piNumber, 100));
+          tuples.push(
+            `(@id${s}, @pi_id${s}, @sl_no${s}, @style_no${s}, @model_product${s}, @width${s}, @length${s}, @gusset${s}, @flap${s}, @order_qty${s}, @delivery_qty${s}, @pkt_box${s}, @balance_qty${s}, @pi_number${s})`
+          );
+        });
+        await itemReq.query(`
+          INSERT INTO dbo.pi_product_items (
+            id, pi_id, sl_no, style_no, model_product, width, length, gusset, flap,
+            order_qty, delivery_qty, pkt_box, balance_qty, pi_number
+          ) VALUES ${tuples.join(', ')}
+        `);
+      }
+
+      // Multi-row parameterized INSERTs for change history (300 * 5 = 1,500 params)
+      for (const batch of chunkArray(prepared.changeHistory, 300)) {
+        const hReq = new sql.Request(tx);
+        const tuples: string[] = [];
+        batch.forEach((h, bIdx) => {
+          const s = `_${bIdx}`;
+          hReq.input(`pi_id${s}`, sql.NVarChar(100), h.piId);
+          hReq.input(`timestamp${s}`, sql.NVarChar(64), toStr(h.timestamp, 64));
+          hReq.input(`field_label${s}`, sql.NVarChar(128), toStr(h.fieldLabel, 128));
+          hReq.input(
+            `old_value${s}`,
+            sql.NVarChar(sql.MAX),
+            h.oldValue !== undefined && h.oldValue !== null ? String(h.oldValue) : null
+          );
+          hReq.input(
+            `new_value${s}`,
+            sql.NVarChar(sql.MAX),
+            h.newValue !== undefined && h.newValue !== null ? String(h.newValue) : null
+          );
+          tuples.push(`(@pi_id${s}, @timestamp${s}, @field_label${s}, @old_value${s}, @new_value${s})`);
+        });
+        await hReq.query(`
+          INSERT INTO dbo.pi_change_history (pi_id, [timestamp], field_label, old_value, new_value)
+          VALUES ${tuples.join(', ')}
+        `);
+      }
+
+      if (fileInfo) {
+        await new sql.Request(tx)
+          .input('key', sql.NVarChar(128), 'active_file_info')
+          .input('val', sql.NVarChar(sql.MAX), JSON.stringify(fileInfo))
+          .query(`
+            MERGE dbo.app_settings AS target
+            USING (SELECT @key AS setting_key) AS src
+            ON (target.setting_key = src.setting_key)
+            WHEN MATCHED THEN
+              UPDATE SET setting_value = @val, updated_at = SYSUTCDATETIME()
+            WHEN NOT MATCHED THEN
+              INSERT (setting_key, setting_value) VALUES (@key, @val);
+          `);
+      }
+
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
     }
+  };
+
+  try {
+    try {
+      await executeReplaceTx();
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        await ensureSqlServerSchema(pool, true);
+        await executeReplaceTx();
+      } else {
+        throw err;
+      }
+    }
+    res.json({
+      ok: true,
+      count: prepared.pis.length,
+      deduplicatedCount: prepared.deduplicatedCount,
+    });
+  } catch (err) {
     console.error('PUT /api/pis/replace-all error:', err);
-    res.status(500).json({ ok: false, error: 'Failed to save PI dataset to SQL Server' });
+    const detail = err instanceof Error ? err.message : '';
+    res.status(500).json({
+      ok: false,
+      error: detail
+        ? `Failed to save PI dataset to SQL Server (${detail})`
+        : 'Failed to save PI dataset to SQL Server',
+    });
   }
 });
 
@@ -698,18 +868,35 @@ router.put('/pis/:id', requireAuth, async (req: Request, res: Response) => {
     return;
   }
 
-  const tx = new sql.Transaction(pool);
+  const executeSingleTx = async () => {
+    const tx = new sql.Transaction(pool);
+    try {
+      await tx.begin();
+      await upsertSinglePiTx(tx, { ...pi, id: req.params.id });
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  };
+
   try {
-    await tx.begin();
-    await upsertSinglePiTx(tx, { ...pi, id: req.params.id });
-    await tx.commit();
+    try {
+      await executeSingleTx();
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        await ensureSqlServerSchema(pool, true);
+        await executeSingleTx();
+      } else {
+        throw err;
+      }
+    }
     res.json({ ok: true });
   } catch (err) {
-    try {
-      await tx.rollback();
-    } catch {
-      // ignore
-    }
     console.error('PUT /api/pis/:id error:', err);
     res.status(500).json({ ok: false, error: 'Failed to update PI record in SQL Server' });
   }
@@ -728,20 +915,37 @@ router.patch('/pis/batch', requireAuth, async (req: Request, res: Response) => {
     return;
   }
 
-  const tx = new sql.Transaction(pool);
-  try {
-    await tx.begin();
-    for (const pi of items as PIData[]) {
-      await upsertSinglePiTx(tx, pi);
+  const executeBatchTx = async () => {
+    const tx = new sql.Transaction(pool);
+    try {
+      await tx.begin();
+      for (const pi of items as PIData[]) {
+        await upsertSinglePiTx(tx, pi);
+      }
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore
+      }
+      throw err;
     }
-    await tx.commit();
+  };
+
+  try {
+    try {
+      await executeBatchTx();
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        await ensureSqlServerSchema(pool, true);
+        await executeBatchTx();
+      } else {
+        throw err;
+      }
+    }
     res.json({ ok: true, count: items.length });
   } catch (err) {
-    try {
-      await tx.rollback();
-    } catch {
-      // ignore
-    }
     console.error('PATCH /api/pis/batch error:', err);
     res.status(500).json({ ok: false, error: 'Failed to batch update PI records in SQL Server' });
   }

@@ -113,6 +113,31 @@ export async function logoutSessionApi(): Promise<void> {
   }
 }
 
+export async function verifySessionApi(): Promise<{
+  ok: boolean;
+  user?: AuthUser;
+  status?: number;
+}> {
+  if (!inMemoryAuthToken) {
+    return { ok: false, status: 401 };
+  }
+  try {
+    const res = await fetch('/api/auth/me', {
+      headers: buildAuthHeaders(),
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    const json = await res.json();
+    if (!json.ok || !json.user) {
+      return { ok: false, status: res.status };
+    }
+    return { ok: true, user: json.user as AuthUser, status: res.status };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function changeMyPasswordApi(input: {
   currentPassword: string;
   newPassword: string;
@@ -257,20 +282,55 @@ export async function fetchPisFromSql(): Promise<{
   }
 }
 
-export async function replaceAllPisInSql(
+export interface ReplaceAllSqlResult {
+  ok: boolean;
+  count?: number;
+  error?: string;
+  status?: number;
+}
+
+export async function replaceAllPisInSqlDetailed(
   data: PIData[],
   fileInfo: UploadedFileInfo | null
-): Promise<boolean> {
+): Promise<ReplaceAllSqlResult> {
   try {
     const res = await fetch('/api/pis/replace-all', {
       method: 'PUT',
       headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ data, fileInfo }),
     });
-    return res.ok;
-  } catch {
-    return false;
+    let json: Record<string, any> = {};
+    try {
+      json = await res.json();
+    } catch {
+      json = {};
+    }
+    if (!res.ok || !json.ok) {
+      const errMsg =
+        res.status === 401
+          ? 'Session expired (401). Please sign out and sign in again so SQL Server can save.'
+          : json.error || `SQL Server returned HTTP ${res.status}.`;
+      return { ok: false, error: errMsg, status: res.status };
+    }
+    return {
+      ok: true,
+      count: typeof json.count === 'number' ? json.count : data.length,
+      status: res.status,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error while saving to SQL Server.',
+    };
   }
+}
+
+export async function replaceAllPisInSql(
+  data: PIData[],
+  fileInfo: UploadedFileInfo | null
+): Promise<boolean> {
+  const result = await replaceAllPisInSqlDetailed(data, fileInfo);
+  return result.ok;
 }
 
 export async function updateSinglePiInSql(pi: PIData): Promise<boolean> {
