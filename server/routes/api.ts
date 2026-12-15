@@ -740,7 +740,7 @@ router.get('/mass-balance', requireAuth, async (_req: Request, res: Response) =>
   try {
     const [purchasesRes, ledgerRes, lossRes] = await Promise.all([
       pool.request().query(`
-        SELECT tc_no, standard, total_inward, current_balance, lot_no, supplier_name
+        SELECT tc_no, standard, total_inward, current_balance, lot_no, supplier_name, shipment_date
         FROM dbo.mass_balance_purchases
         ORDER BY tc_no ASC
       `),
@@ -763,6 +763,7 @@ router.get('/mass-balance', requireAuth, async (_req: Request, res: Response) =>
       currentBalance: Number(r.current_balance || 0),
       lotNo: r.lot_no || '',
       supplierName: r.supplier_name ?? undefined,
+      shipmentDate: r.shipment_date ?? undefined,
     }));
 
     const ledger = ledgerRes.recordset.map((r) => ({
@@ -826,9 +827,10 @@ router.put('/mass-balance', requireAuth, async (req: Request, res: Response) => 
         .input('current_balance', sql.Decimal(18, 2), toNum(p.currentBalance, 0))
         .input('lot_no', sql.NVarChar(255), toStr(p.lotNo, 255))
         .input('supplier_name', sql.NVarChar(255), toOptStr(p.supplierName, 255))
+        .input('shipment_date', sql.NVarChar(32), toOptStr(p.shipmentDate, 32))
         .query(`
-          INSERT INTO dbo.mass_balance_purchases (tc_no, standard, total_inward, current_balance, lot_no, supplier_name)
-          VALUES (@tc_no, @standard, @total_inward, @current_balance, @lot_no, @supplier_name)
+          INSERT INTO dbo.mass_balance_purchases (tc_no, standard, total_inward, current_balance, lot_no, supplier_name, shipment_date)
+          VALUES (@tc_no, @standard, @total_inward, @current_balance, @lot_no, @supplier_name, @shipment_date)
         `);
     }
 

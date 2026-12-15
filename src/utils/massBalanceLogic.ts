@@ -5,6 +5,7 @@ export interface PurchaseTCBatch {
   currentBalance: number;
   lotNo: string;
   supplierName?: string;
+  shipmentDate?: string;
 }
 
 export interface MassBalanceLedgerEntry {
@@ -30,6 +31,7 @@ export interface PurchaseBatchEditInput {
   lotNo: string;
   totalInward: number;
   supplierName?: string;
+  shipmentDate?: string;
 }
 
 export function roundMassKg(value: number): number {
@@ -70,6 +72,7 @@ export function recalculateBatchAndLedger(
   const cleanTc = input.tcNo.trim();
   const cleanLot = input.lotNo.trim();
   const cleanSupplier = input.supplierName?.trim() || undefined;
+  const cleanShipmentDate = input.shipmentDate?.trim() || undefined;
   const qty = roundMassKg(Number(input.totalInward));
 
   if (!cleanTc) {
@@ -126,6 +129,7 @@ export function recalculateBatchAndLedger(
           totalInward: qty,
           currentBalance: newCurrentBalance,
           supplierName: cleanSupplier,
+          shipmentDate: cleanShipmentDate,
         }
       : p
   );

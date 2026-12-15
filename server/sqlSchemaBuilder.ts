@@ -101,6 +101,7 @@ const COLUMN_MIGRATIONS: ColumnMigration[] = [
   { table: 'dbo.mass_balance_purchases', column: 'current_balance', definition: 'DECIMAL(18, 2) NOT NULL DEFAULT 0' },
   { table: 'dbo.mass_balance_purchases', column: 'lot_no', definition: "NVARCHAR(255) NOT NULL DEFAULT N''" },
   { table: 'dbo.mass_balance_purchases', column: 'supplier_name', definition: 'NVARCHAR(255) NULL' },
+  { table: 'dbo.mass_balance_purchases', column: 'shipment_date', definition: 'NVARCHAR(32) NULL' },
   { table: 'dbo.mass_balance_purchases', column: 'updated_at', definition: 'DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()' },
 
   // dbo.mass_balance_ledger columns
@@ -257,6 +258,7 @@ export function getSchemaDdlStatements(): string[] {
          current_balance DECIMAL(18, 2) NOT NULL DEFAULT 0,
          lot_no          NVARCHAR(255)  NOT NULL DEFAULT N'',
          supplier_name   NVARCHAR(255)  NULL,
+         shipment_date   NVARCHAR(32)   NULL,
          updated_at      DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME()
        );
      END`,

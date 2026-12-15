@@ -333,6 +333,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
   const [ptcLotNo, setPtcLotNo] = useState('');
   const [ptcQuantity, setPtcQuantity] = useState('');
   const [ptcSupplier, setPtcSupplier] = useState('');
+  const [ptcShipmentDate, setPtcShipmentDate] = useState('');
 
   // Form states: Output Entry
   const [selectedSourceTc, setSelectedSourceTc] = useState<string>(() => {
@@ -513,6 +514,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
         b.tcNo.toLowerCase().includes(q) ||
         (b.supplierName && b.supplierName.toLowerCase().includes(q)) ||
         b.lotNo.toLowerCase().includes(q) ||
+        (b.shipmentDate && b.shipmentDate.toLowerCase().includes(q)) ||
         b.standard.toLowerCase().includes(q)
     );
   }, [purchaseLedger, purchaseSearchQuery]);
@@ -529,6 +531,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     setPtcNumber('');
     setPtcStandard('RCS');
     setPtcLotNo('');
+    setPtcShipmentDate('');
     setPtcQuantity('');
     setIsPurchaseModalOpen(true);
   };
@@ -539,6 +542,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     setPtcNumber(batch.tcNo);
     setPtcStandard(batch.standard);
     setPtcLotNo(batch.lotNo === 'N/A' ? '' : batch.lotNo);
+    setPtcShipmentDate(batch.shipmentDate || '');
     setPtcQuantity(String(batch.totalInward));
     setConfirmDeleteTcNo(null);
     setIsPurchaseModalOpen(true);
@@ -567,6 +571,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
         lotNo: cleanLot,
         totalInward: qty,
         supplierName: ptcSupplier,
+        shipmentDate: ptcShipmentDate,
       });
 
       if (!result.ok) {
@@ -587,6 +592,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       setEditingPurchaseTcNo(null);
       setPtcNumber('');
       setPtcLotNo('');
+      setPtcShipmentDate('');
       setPtcQuantity('');
       setPtcSupplier('');
       showToast(`Purchase TC #${cleanTc} updated successfully!`);
@@ -605,6 +611,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       currentBalance: roundMassKg(qty),
       lotNo: cleanLot || 'N/A',
       supplierName: ptcSupplier.trim() || undefined,
+      shipmentDate: ptcShipmentDate.trim() || undefined,
     };
 
     setPurchaseLedger((prev) => [...prev, newBatch]);
@@ -614,6 +621,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     setIsPurchaseModalOpen(false);
     setPtcNumber('');
     setPtcLotNo('');
+    setPtcShipmentDate('');
     setPtcQuantity('');
     setPtcSupplier('');
     showToast(`Purchase TC #${cleanTc} (${fmt(qty)} Kg) added successfully!`);
@@ -1073,7 +1081,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                   type="text"
                   value={purchaseSearchQuery}
                   onChange={(e) => setPurchaseSearchQuery(e.target.value)}
-                  placeholder="Filter TC, Supplier, Lot..."
+                  placeholder="Filter TC, Supplier, Lot, Date..."
                   className="text-[11px] pl-6 pr-2 py-1 bg-white border border-slate-300 rounded-md w-44 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 />
               </div>
@@ -1176,12 +1184,20 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                       </div>
                     </div>
 
-                    {(item.supplierName || item.lotNo) && (
-                      <div className="text-[10px] text-slate-500 truncate mb-1.5" title={`${item.supplierName ? item.supplierName + ' • ' : ''}${item.lotNo}`}>
-                        {item.supplierName ? (
-                          <span className="font-medium text-slate-700">{item.supplierName} &bull; </span>
+                    {(item.supplierName || item.lotNo || item.shipmentDate) && (
+                      <div
+                        className="flex items-center justify-between gap-2 text-[10px] text-slate-500 mb-1.5"
+                        title={`${item.supplierName ? item.supplierName + ' • ' : ''}Lot: ${item.lotNo}${item.shipmentDate ? ' • Ship: ' + item.shipmentDate : ''}`}
+                      >
+                        <span className="truncate min-w-0">
+                          {item.supplierName ? (
+                            <span className="font-medium text-slate-700">{item.supplierName} &bull; </span>
+                          ) : null}
+                          <span>Lot: {item.lotNo}</span>
+                        </span>
+                        {item.shipmentDate ? (
+                          <span className="text-slate-600 font-mono shrink-0">Ship: {item.shipmentDate}</span>
                         ) : null}
-                        <span>Lot: {item.lotNo}</span>
                       </div>
                     )}
 
@@ -1227,6 +1243,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                       <th className="py-2 px-2">Supplier Name</th>
                       <th className="py-2 px-2">Std</th>
                       <th className="py-2 px-2">Lot / Batch No</th>
+                      <th className="py-2 px-2">Shipment Date</th>
                       <th className="py-2 px-2 text-right">Purchased (Kg)</th>
                       <th className="py-2 px-2 text-right">Used (Kg)</th>
                       <th className="py-2 px-2 text-right">Remaining (Kg)</th>
@@ -1277,6 +1294,13 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                           </td>
                           <td className="py-2 px-2 font-mono text-[11px] text-slate-700 max-w-[155px] truncate" title={item.lotNo}>
                             {item.lotNo}
+                          </td>
+                          <td className="py-2 px-2 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                            {item.shipmentDate ? (
+                              <span>{item.shipmentDate}</span>
+                            ) : (
+                              <span className="text-slate-400 italic font-sans">—</span>
+                            )}
                           </td>
                           <td className="py-2 px-2 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
                             {fmt(item.totalInward)}
@@ -1361,7 +1385,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                     })}
                     {filteredPurchaseBatches.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="py-6 text-center text-slate-400 text-xs">
+                        <td colSpan={11} className="py-6 text-center text-slate-400 text-xs">
                           No Purchase TC materials match your filter.
                         </td>
                       </tr>
@@ -1370,7 +1394,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                   {filteredPurchaseBatches.length > 0 && (
                     <tfoot>
                       <tr className="bg-slate-50 border-t border-slate-200 font-mono text-[11px] font-bold text-slate-800">
-                        <td colSpan={5} className="py-2 px-2 font-sans text-slate-600">
+                        <td colSpan={6} className="py-2 px-2 font-sans text-slate-600">
                           Total ({filteredPurchaseBatches.length} Material Batches)
                         </td>
                         <td className="py-2 px-2 text-right">
@@ -1737,21 +1761,36 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Certified Purchase Net Weight (Kg) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={editingPurchaseTcNo && editingBatchConsumedInput > 0 ? editingBatchConsumedInput : 0.01}
-                  required
-                  placeholder="e.g. 70500.00"
-                  value={ptcQuantity}
-                  onChange={(e) => setPtcQuantity(e.target.value)}
-                  className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
-                />
-                {editingPurchaseTcNo && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Shipment Date
+                  </label>
+                  <input
+                    type="date"
+                    aria-label="Shipment Date"
+                    value={ptcShipmentDate}
+                    onChange={(e) => setPtcShipmentDate(e.target.value)}
+                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Certified Purchase Net Weight (Kg) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={editingPurchaseTcNo && editingBatchConsumedInput > 0 ? editingBatchConsumedInput : 0.01}
+                    required
+                    placeholder="e.g. 70500.00"
+                    value={ptcQuantity}
+                    onChange={(e) => setPtcQuantity(e.target.value)}
+                    className="w-full text-xs py-2 px-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none font-mono"
+                  />
+                </div>
+              </div>
+              {editingPurchaseTcNo && (
                   <div className="mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] space-y-1">
                     <div className="flex justify-between font-mono">
                       <span className="text-slate-500 font-sans">Already Consumed Input:</span>
@@ -1773,7 +1812,6 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                     </div>
                   </div>
                 )}
-              </div>
 
               <div className="pt-3 border-t border-slate-200 flex justify-end space-x-2">
                 <button

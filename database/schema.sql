@@ -149,6 +149,8 @@ BEGIN
     total_inward    DECIMAL(18, 2) NOT NULL DEFAULT 0,
     current_balance DECIMAL(18, 2) NOT NULL DEFAULT 0,
     lot_no          NVARCHAR(255)  NOT NULL DEFAULT N'',
+    supplier_name   NVARCHAR(255)  NULL,
+    shipment_date   NVARCHAR(32)   NULL,
     updated_at      DATETIME2      NOT NULL DEFAULT SYSUTCDATETIME()
   );
 END

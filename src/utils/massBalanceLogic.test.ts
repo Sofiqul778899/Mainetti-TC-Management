@@ -67,6 +67,7 @@ test('recalculateBatchAndLedger updates supplier, TC number, standard, weight, a
     lotNo: 'LOT-A-UPDATED',
     totalInward: 1500,
     supplierName: 'Updated Mill Ltd.',
+    shipmentDate: '2026-04-20',
   });
 
   assert.equal(result.ok, true);
@@ -75,6 +76,7 @@ test('recalculateBatchAndLedger updates supplier, TC number, standard, weight, a
   const edited = result.purchases.find((p) => p.tcNo === '03512485-REV');
   assert.ok(edited);
   assert.equal(edited.supplierName, 'Updated Mill Ltd.');
+  assert.equal(edited.shipmentDate, '2026-04-20');
   assert.equal(edited.standard, 'GRS');
   assert.equal(edited.lotNo, 'LOT-A-UPDATED');
   assert.equal(edited.totalInward, 1500);
