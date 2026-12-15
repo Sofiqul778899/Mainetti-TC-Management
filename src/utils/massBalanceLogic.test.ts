@@ -5,6 +5,7 @@ import {
   MassBalanceLedgerEntry,
   recalculateBatchAndLedger,
   reconcileAfterLedgerDelete,
+  recalculateAfterLedgerEdit,
   deletePurchaseTcBatch,
 } from './massBalanceLogic';
 
@@ -117,6 +118,64 @@ test('reconcileAfterLedgerDelete restores stock and recalculates subsequent ledg
   assert.equal(ledger[0].openingQty, 1000);
   assert.equal(ledger[0].remainingStock, 800);
   assert.equal(purchases[0].currentBalance, 800);
+});
+
+test('recalculateAfterLedgerEdit updates output qty, cascades balances, and toggles Pending/Certified status', () => {
+  const res = recalculateAfterLedgerEdit(samplePurchases, sampleLedger, 1, {
+    purchaseTc: '03512485',
+    outputQty: 470, // at 6% loss => inputQty = 500, lossQty = 30
+    soldTc: '',
+    lotNo: 'LOT-A-REV',
+    lossRate: 6,
+  });
+
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+
+  assert.equal(res.updatedRow.outputQty, 470);
+  assert.equal(res.updatedRow.inputQty, 500);
+  assert.equal(res.updatedRow.lossQty, 30);
+  assert.equal(res.updatedRow.openingQty, 1000);
+  assert.equal(res.updatedRow.remainingStock, 500);
+  assert.equal(res.updatedRow.status, 'Pending');
+  assert.equal(res.updatedRow.soldQty, 0);
+  assert.equal(res.updatedRow.pendingSoldQty, 470);
+  assert.equal(res.updatedRow.lotNo, 'LOT-A-REV');
+
+  // Row 2 cascades cleanly
+  assert.equal(res.ledger[1].openingQty, 500);
+  assert.equal(res.ledger[1].remainingStock, 300);
+  assert.equal(res.purchases[0].currentBalance, 300);
+});
+
+test('recalculateAfterLedgerEdit supports moving transaction to another Purchase TC batch and rejects stock shortage', () => {
+  const moved = recalculateAfterLedgerEdit(samplePurchases, sampleLedger, 2, {
+    purchaseTc: '04529379',
+    outputQty: 188, // 200 input
+    soldTc: 'CUC-2-MOVED',
+    lotNo: 'LOT-B-1',
+    lossRate: 6,
+  });
+
+  assert.equal(moved.ok, true);
+  if (!moved.ok) return;
+
+  // Old batch 03512485 restored by 200 (400 -> 600)
+  assert.equal(moved.purchases[0].currentBalance, 600);
+  // New batch 04529379 deducted by 200 (500 -> 300)
+  assert.equal(moved.purchases[1].currentBalance, 300);
+  assert.equal(moved.ledger[1].standard, 'GRS');
+  assert.equal(moved.ledger[1].openingQty, 500);
+  assert.equal(moved.ledger[1].remainingStock, 300);
+
+  const shortage = recalculateAfterLedgerEdit(samplePurchases, sampleLedger, 2, {
+    purchaseTc: '04529379',
+    outputQty: 600, // needs 638.30 input > 500 inward
+    soldTc: 'CUC-2',
+    lotNo: 'LOT-B',
+    lossRate: 6,
+  });
+  assert.equal(shortage.ok, false);
 });
 
 test('deletePurchaseTcBatch blocks batches with ledger history and deletes unused batches', () => {

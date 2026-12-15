@@ -182,6 +182,124 @@ export function reconcileAfterLedgerDelete(
   };
 }
 
+export interface LedgerEntryEditInput {
+  purchaseTc: string;
+  outputQty: number;
+  soldTc: string;
+  lotNo: string;
+  buyer?: string;
+  lossRate: number;
+}
+
+/**
+ * Updates an existing Mass Balance ledger transaction (Purchase TC, Output Qty,
+ * Sold TC, Lot Ref, Buyer) and recalculates cascading opening/remaining stock
+ * balances and Purchase TC batch balances across all affected batches.
+ */
+export function recalculateAfterLedgerEdit(
+  purchases: PurchaseTCBatch[],
+  ledger: MassBalanceLedgerEntry[],
+  rowId: number | string,
+  input: LedgerEntryEditInput
+):
+  | { ok: true; purchases: PurchaseTCBatch[]; ledger: MassBalanceLedgerEntry[]; updatedRow: MassBalanceLedgerEntry }
+  | { ok: false; error: string } {
+  const targetIdx = ledger.findIndex((r) => r.id === rowId);
+  if (targetIdx === -1) {
+    return { ok: false, error: 'Selected ledger transaction could not be found.' };
+  }
+
+  const outQty = roundMassKg(Number(input.outputQty));
+  if (!Number.isFinite(outQty) || outQty <= 0) {
+    return { ok: false, error: 'Please enter a valid Output Quantity greater than 0.' };
+  }
+
+  const lossRate = Number(input.lossRate);
+  if (!Number.isFinite(lossRate) || lossRate < 0 || lossRate >= 100) {
+    return { ok: false, error: 'Invalid standard loss rate.' };
+  }
+
+  const targetBatch = purchases.find((p) => p.tcNo === input.purchaseTc);
+  if (!targetBatch) {
+    return { ok: false, error: 'Please select a valid source Purchase TC.' };
+  }
+
+  const oldRow = ledger[targetIdx];
+  const oldTc = oldRow.purchaseTc;
+  const newTc = targetBatch.tcNo;
+
+  const inputFactor = (100 - lossRate) / 100;
+  const newInputQty = roundMassKg(outQty / inputFactor);
+  const newLossQty = roundMassKg(newInputQty - outQty);
+
+  const otherConsumedOnTarget = ledger
+    .filter((r) => r.id !== rowId && r.purchaseTc === newTc)
+    .reduce((acc, r) => acc + (Number(r.inputQty) || 0), 0);
+
+  if (roundMassKg(otherConsumedOnTarget + newInputQty) > roundMassKg(targetBatch.totalInward) + 0.01) {
+    const availableForThisRow = roundMassKg(Math.max(0, targetBatch.totalInward - otherConsumedOnTarget));
+    return {
+      ok: false,
+      error: `Stock Shortage! Available stock on TC #${newTc}: ${availableForThisRow.toFixed(2)} Kg, required input: ${newInputQty.toFixed(2)} Kg.`,
+    };
+  }
+
+  const cleanSoldTc = input.soldTc.trim();
+  const isIssued = cleanSoldTc.length > 0;
+  const cleanLot = input.lotNo.trim() || targetBatch.lotNo;
+
+  const provisionalRow: MassBalanceLedgerEntry = {
+    ...oldRow,
+    purchaseTc: newTc,
+    standard: targetBatch.standard,
+    lotNo: cleanLot,
+    outputQty: outQty,
+    inputQty: newInputQty,
+    lossQty: newLossQty,
+    soldQty: isIssued ? outQty : 0,
+    pendingSoldQty: isIssued ? 0 : outQty,
+    soldTc: cleanSoldTc,
+    buyer: input.buyer !== undefined ? input.buyer : oldRow.buyer,
+    status: isIssued ? 'Certified' : 'Pending',
+  };
+
+  const affectedTcs = new Set([oldTc, newTc]);
+  const runningByTc = new Map<string, number>();
+  purchases.forEach((p) => {
+    if (affectedTcs.has(p.tcNo)) {
+      runningByTc.set(p.tcNo, roundMassKg(p.totalInward));
+    }
+  });
+
+  const updatedLedger = ledger.map((row, idx) => {
+    const candidate = idx === targetIdx ? provisionalRow : row;
+    if (!affectedTcs.has(candidate.purchaseTc)) {
+      return candidate;
+    }
+    const openingQty = roundMassKg(runningByTc.get(candidate.purchaseTc) ?? candidate.openingQty);
+    const remainingStock = roundMassKg(Math.max(0, openingQty - (Number(candidate.inputQty) || 0)));
+    runningByTc.set(candidate.purchaseTc, remainingStock);
+    return {
+      ...candidate,
+      openingQty,
+      remainingStock,
+    };
+  });
+
+  const updatedPurchases = purchases.map((p) =>
+    affectedTcs.has(p.tcNo)
+      ? { ...p, currentBalance: roundMassKg(Math.max(0, runningByTc.get(p.tcNo) ?? p.currentBalance)) }
+      : p
+  );
+
+  return {
+    ok: true,
+    purchases: updatedPurchases,
+    ledger: updatedLedger,
+    updatedRow: updatedLedger[targetIdx],
+  };
+}
+
 export function deletePurchaseTcBatch(
   purchases: PurchaseTCBatch[],
   ledger: MassBalanceLedgerEntry[],

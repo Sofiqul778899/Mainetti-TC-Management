@@ -47,6 +47,7 @@ import {
   getLedgerCountForPurchaseTc,
   recalculateBatchAndLedger,
   reconcileAfterLedgerDelete,
+  recalculateAfterLedgerEdit,
   deletePurchaseTcBatch,
   roundMassKg,
 } from '../utils/massBalanceLogic';
@@ -311,6 +312,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [editingPurchaseTcNo, setEditingPurchaseTcNo] = useState<string | null>(null);
   const [isOutputModalOpen, setIsOutputModalOpen] = useState(false);
+  const [editingLedgerId, setEditingLedgerId] = useState<number | string | null>(null);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
 
   // Purchase TC Materials View & Filter
@@ -429,15 +431,25 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     return Array.from(set).sort();
   }, [ledgerData]);
 
+  const editingLedgerRow = useMemo(() => {
+    if (editingLedgerId === null) return null;
+    return ledgerData.find((r) => r.id === editingLedgerId) || null;
+  }, [editingLedgerId, ledgerData]);
+
   // Real-time calculation for output modal
   const liveCalc = useMemo(() => {
     const outQty = parseFloat(userOutputQty) || 0;
     const inputFactor = (100 - lossRate) / 100;
     const inputQty = outQty > 0 ? outQty / inputFactor : 0;
     const lossQty = inputQty > 0 ? inputQty * (lossRate / 100) : 0;
-    const currentStock = activeSourceTC ? activeSourceTC.currentBalance : 0;
+    const baseBalance = activeSourceTC ? activeSourceTC.currentBalance : 0;
+    const freedInput =
+      editingLedgerRow && activeSourceTC && editingLedgerRow.purchaseTc === activeSourceTC.tcNo
+        ? editingLedgerRow.inputQty
+        : 0;
+    const currentStock = roundMassKg(baseBalance + freedInput);
     const remainingStock = currentStock - inputQty;
-    const isOverAllocated = outQty > 0 && inputQty > currentStock + 0.001;
+    const isOverAllocated = outQty > 0 && inputQty > currentStock + 0.01;
 
     return {
       outputQty: outQty,
@@ -448,7 +460,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       currentStock,
       isOverAllocated
     };
-  }, [userOutputQty, lossRate, activeSourceTC]);
+  }, [userOutputQty, lossRate, activeSourceTC, editingLedgerRow]);
 
   // Filtered ledger records
   const filteredLedger = useMemo(() => {
@@ -626,7 +638,27 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     showToast(`Purchase TC #${tcNo} removed from register.`);
   };
 
-  // 2. Submit Output / Issue Entry
+  const openAddOutputModal = () => {
+    setEditingLedgerId(null);
+    if (purchaseLedger.length > 0 && !selectedSourceTc) {
+      setSelectedSourceTc(purchaseLedger[0].tcNo);
+    }
+    setUserOutputQty('');
+    setUserSoldTC('');
+    setUserLotRef('');
+    setIsOutputModalOpen(true);
+  };
+
+  const openEditLedgerModal = (row: MassBalanceLedgerEntry) => {
+    setEditingLedgerId(row.id);
+    setSelectedSourceTc(row.purchaseTc);
+    setUserOutputQty(String(row.outputQty));
+    setUserSoldTC(row.soldTc || '');
+    setUserLotRef(row.lotNo || '');
+    setIsOutputModalOpen(true);
+  };
+
+  // 2. Submit New or Edited Output / Issue Entry
   const handleOutputSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeSourceTC) {
@@ -637,6 +669,48 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
     const outQty = parseFloat(userOutputQty);
     if (isNaN(outQty) || outQty <= 0) {
       showToast('Please enter a valid Output Quantity', true);
+      return;
+    }
+
+    const cleanSoldTc = userSoldTC.trim();
+    const matchedDbTc = availableDatabaseTcs.find(
+      (t) => t.tcNumber.toLowerCase() === cleanSoldTc.toLowerCase()
+    );
+
+    if (editingLedgerId !== null) {
+      const existingRow = ledgerData.find((r) => r.id === editingLedgerId);
+      const resolvedBuyer =
+        cleanSoldTc.length === 0
+          ? ''
+          : matchedDbTc?.buyer ||
+            (existingRow && existingRow.soldTc.toLowerCase() === cleanSoldTc.toLowerCase()
+              ? existingRow.buyer
+              : '');
+
+      const result = recalculateAfterLedgerEdit(purchaseLedger, ledgerData, editingLedgerId, {
+        purchaseTc: activeSourceTC.tcNo,
+        outputQty: outQty,
+        soldTc: cleanSoldTc,
+        lotNo: userLotRef.trim(),
+        buyer: resolvedBuyer,
+        lossRate,
+      });
+
+      if (!result.ok) {
+        showToast(result.error, true);
+        return;
+      }
+
+      setPurchaseLedger(result.purchases);
+      setLedgerData(result.ledger);
+      setIsOutputModalOpen(false);
+      setEditingLedgerId(null);
+      setUserOutputQty('');
+      setUserSoldTC('');
+      setUserLotRef('');
+      showToast(
+        `Transaction updated! Output ${fmt(outQty)} Kg & stock balance recalculated on TC #${activeSourceTC.tcNo}.`
+      );
       return;
     }
 
@@ -663,14 +737,9 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
       )
     );
 
-    const cleanSoldTc = userSoldTC.trim();
     const isIssued = cleanSoldTc.length > 0;
     const soldQtyVal = isIssued ? outQty : 0.0;
     const pendingSoldQtyVal = isIssued ? 0.0 : outQty;
-
-    const matchedDbTc = availableDatabaseTcs.find(
-      (t) => t.tcNumber.toLowerCase() === cleanSoldTc.toLowerCase()
-    );
 
     const newEntry: MassBalanceLedgerEntry = {
       id: Date.now(),
@@ -876,12 +945,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
             {/* Record Output Button */}
             <button
               type="button"
-              onClick={() => {
-                if (purchaseLedger.length > 0 && !selectedSourceTc) {
-                  setSelectedSourceTc(purchaseLedger[0].tcNo);
-                }
-                setIsOutputModalOpen(true);
-              }}
+              onClick={openAddOutputModal}
               className="inline-flex items-center space-x-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold py-1.5 px-3 rounded-md shadow-2xs transition-colors cursor-pointer"
             >
               <PackageCheck className="w-3.5 h-3.5" />
@@ -1447,7 +1511,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                   </th>
                   <th className="py-2 px-2.5">Sold TC Number</th>
                   <th className="py-2 px-2.5 text-center">Status</th>
-                  <th className="py-2 px-2.5 text-center w-16">Actions</th>
+                  <th className="py-2 px-2.5 text-center w-24">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
@@ -1544,15 +1608,28 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                         )}
                       </td>
 
-                      <td className="py-2 px-2.5 text-center font-sans">
-                        <button
-                          type="button"
-                          onClick={() => deleteLedgerRow(row.id)}
-                          className="text-slate-400 hover:text-rose-600 p-1 rounded transition-colors cursor-pointer"
-                          title="Delete Row & Restore Stock"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <td className="py-2 px-2.5 text-center font-sans whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditLedgerModal(row)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:text-emerald-800 bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 rounded transition-colors cursor-pointer"
+                            title={`Edit entry #${idx + 1}${row.soldTc ? ` (${row.soldTc})` : ''}`}
+                            aria-label={`Edit entry ${idx + 1}`}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteLedgerRow(row.id)}
+                            className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 p-1 rounded border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
+                            title="Delete Row & Restore Stock"
+                            aria-label={`Delete entry ${idx + 1}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1729,17 +1806,28 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
           <div className="bg-white rounded-xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden transform transition-all animate-in fade-in duration-150">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div className="flex items-center space-x-2">
-                <PackageCheck className="w-5 h-5 text-emerald-600" />
+                {editingLedgerId !== null ? (
+                  <Pencil className="w-5 h-5 text-emerald-600" />
+                ) : (
+                  <PackageCheck className="w-5 h-5 text-emerald-600" />
+                )}
                 <div>
-                  <h3 className="text-sm font-bold text-slate-800">Record Production Output</h3>
+                  <h3 className="text-sm font-bold text-slate-800">
+                    {editingLedgerId !== null ? 'Edit Production Output Entry' : 'Record Production Output'}
+                  </h3>
                   <p className="text-[11px] text-slate-500">
-                    Shudhu Output Qty enter korun &bull; System baki shob calculate korbe
+                    {editingLedgerId !== null
+                      ? 'Output Qty ba TC edit korun • Remaining stock automatic recalculate hobe'
+                      : 'Shudhu Output Qty enter korun • System baki shob calculate korbe'}
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setIsOutputModalOpen(false)}
+                onClick={() => {
+                  setIsOutputModalOpen(false);
+                  setEditingLedgerId(null);
+                }}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-md cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1767,7 +1855,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                 <div className="flex justify-between items-center text-[11px] mt-1 font-mono">
                   <span className="text-slate-500">Available Stock:</span>
                   <span className="font-bold text-emerald-700">
-                    {fmt(activeSourceTC?.currentBalance)} Kg
+                    {fmt(liveCalc.currentStock)} Kg
                   </span>
                 </div>
               </div>
@@ -1929,7 +2017,10 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
               <div className="pt-3 border-t border-slate-200 flex justify-end space-x-2">
                 <button
                   type="button"
-                  onClick={() => setIsOutputModalOpen(false)}
+                  onClick={() => {
+                    setIsOutputModalOpen(false);
+                    setEditingLedgerId(null);
+                  }}
                   className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
                   Cancel
@@ -1943,7 +2034,7 @@ export const MassBalancePage: React.FC<MassBalancePageProps> = ({
                       : 'bg-emerald-600 hover:bg-emerald-700'
                   }`}
                 >
-                  Save & Deduct Stock
+                  {editingLedgerId !== null ? 'Update Entry' : 'Save & Deduct Stock'}
                 </button>
               </div>
             </form>
