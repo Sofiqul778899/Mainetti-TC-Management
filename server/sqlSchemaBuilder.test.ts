@@ -1,9 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isValidSqlIdentifier,
   escapeSqlBracket,
   buildCreateDatabaseSql,
+  buildColumnMigrationSql,
   getSchemaDdlStatements,
 } from './sqlSchemaBuilder';
 
@@ -52,4 +55,18 @@ test('getSchemaDdlStatements includes all core tables, indexes, and column auto-
       `Missing idempotent column migration for ${col}`
     );
   }
+});
+
+test('database/schema.sql and buildColumnMigrationSql include idempotent shipment_date migration', () => {
+  const migrationSql = buildColumnMigrationSql({
+    table: 'dbo.mass_balance_purchases',
+    column: 'shipment_date',
+    definition: 'NVARCHAR(32) NULL',
+  });
+  assert.match(migrationSql, /IF COL_LENGTH\(N'dbo\.mass_balance_purchases', N'shipment_date'\) IS NULL/);
+  assert.match(migrationSql, /ALTER TABLE dbo\.mass_balance_purchases ADD \[shipment_date\] NVARCHAR\(32\) NULL;/);
+
+  const schemaFile = fs.readFileSync(path.resolve(process.cwd(), 'database/schema.sql'), 'utf8');
+  assert.match(schemaFile, /shipment_date\s+NVARCHAR\(32\)\s+NULL/);
+  assert.match(schemaFile, /IF COL_LENGTH\(N'dbo\.mass_balance_purchases', N'shipment_date'\) IS NULL/);
 });

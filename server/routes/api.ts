@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import sql from 'mssql';
-import { getDbHealth, getSqlPool, isTransientSqlError } from '../db.ts';
+import { ensureSqlServerSchema, getDbHealth, getSqlPool, isTransientSqlError } from '../db.ts';
+import { buildColumnMigrationSql } from '../sqlSchemaBuilder.ts';
 import type { PIData, PIProductItem, FieldChangeRecord } from '../../src/types/tc.ts';
 import {
   getAuthStatus,
@@ -61,6 +62,42 @@ async function getVerifiedSqlPool(): Promise<sql.ConnectionPool | null> {
     }
     return await getSqlPool(true);
   }
+}
+
+let massBalanceColumnsVerified = false;
+
+async function ensureMassBalanceColumns(pool: sql.ConnectionPool, force = false): Promise<void> {
+  if (massBalanceColumnsVerified && !force) return;
+  const tableCheck = await pool
+    .request()
+    .query("SELECT OBJECT_ID(N'dbo.mass_balance_purchases', N'U') AS obj_id");
+  if (!tableCheck.recordset[0]?.obj_id) {
+    await ensureSqlServerSchema(pool, true);
+  } else {
+    const statements = [
+      buildColumnMigrationSql({
+        table: 'dbo.mass_balance_purchases',
+        column: 'supplier_name',
+        definition: 'NVARCHAR(255) NULL',
+      }),
+      buildColumnMigrationSql({
+        table: 'dbo.mass_balance_purchases',
+        column: 'shipment_date',
+        definition: 'NVARCHAR(32) NULL',
+      }),
+    ];
+    for (const stmt of statements) {
+      await pool.request().query(stmt);
+    }
+  }
+  massBalanceColumnsVerified = true;
+}
+
+function isMissingColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const num = Number((err as any).number);
+  const msg = String((err as any).message || '').toLowerCase();
+  return num === 207 || msg.includes('invalid column name');
 }
 
 function toStr(val: unknown, maxLen = 500): string {
@@ -737,8 +774,9 @@ router.get('/mass-balance', requireAuth, async (_req: Request, res: Response) =>
     return;
   }
 
-  try {
-    const [purchasesRes, ledgerRes, lossRes] = await Promise.all([
+  const runSelect = async () => {
+    await ensureMassBalanceColumns(pool);
+    return Promise.all([
       pool.request().query(`
         SELECT tc_no, standard, total_inward, current_balance, lot_no, supplier_name, shipment_date
         FROM dbo.mass_balance_purchases
@@ -755,6 +793,23 @@ router.get('/mass-balance', requireAuth, async (_req: Request, res: Response) =>
         .input('key', sql.NVarChar(128), 'mass_balance_loss_rate')
         .query('SELECT setting_value FROM dbo.app_settings WHERE setting_key = @key'),
     ]);
+  };
+
+  try {
+    let results;
+    try {
+      results = await runSelect();
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        await ensureSqlServerSchema(pool, true);
+        await ensureMassBalanceColumns(pool, true);
+        results = await runSelect();
+      } else {
+        throw err;
+      }
+    }
+
+    const [purchasesRes, ledgerRes, lossRes] = results;
 
     const purchases = purchasesRes.recordset.map((r) => ({
       tcNo: r.tc_no,
@@ -811,83 +866,102 @@ router.put('/mass-balance', requireAuth, async (req: Request, res: Response) => 
     return;
   }
 
-  const tx = new sql.Transaction(pool);
+  const executeSaveTx = async () => {
+    await ensureMassBalanceColumns(pool);
+    const tx = new sql.Transaction(pool);
+    try {
+      await tx.begin();
+
+      await new sql.Request(tx).query('DELETE FROM dbo.mass_balance_purchases');
+      await new sql.Request(tx).query('DELETE FROM dbo.mass_balance_ledger');
+
+      for (const p of purchases) {
+        const std = p.standard === 'GRS' ? 'GRS' : 'RCS';
+        await new sql.Request(tx)
+          .input('tc_no', sql.NVarChar(100), toStr(p.tcNo, 100))
+          .input('standard', sql.NVarChar(16), std)
+          .input('total_inward', sql.Decimal(18, 2), toNum(p.totalInward, 0))
+          .input('current_balance', sql.Decimal(18, 2), toNum(p.currentBalance, 0))
+          .input('lot_no', sql.NVarChar(255), toStr(p.lotNo, 255))
+          .input('supplier_name', sql.NVarChar(255), toOptStr(p.supplierName, 255))
+          .input('shipment_date', sql.NVarChar(32), toOptStr(p.shipmentDate, 32))
+          .query(`
+            INSERT INTO dbo.mass_balance_purchases (tc_no, standard, total_inward, current_balance, lot_no, supplier_name, shipment_date)
+            VALUES (@tc_no, @standard, @total_inward, @current_balance, @lot_no, @supplier_name, @shipment_date)
+          `);
+      }
+
+      for (let idx = 0; idx < ledger.length; idx++) {
+        const row = ledger[idx];
+        const std = row.standard === 'GRS' ? 'GRS' : 'RCS';
+        const st = row.status === 'Certified' ? 'Certified' : 'Pending';
+        await new sql.Request(tx)
+          .input('id', sql.NVarChar(100), toStr(row.id, 100))
+          .input('purchase_tc', sql.NVarChar(100), toStr(row.purchaseTc, 100))
+          .input('standard', sql.NVarChar(16), std)
+          .input('lot_no', sql.NVarChar(255), toStr(row.lotNo, 255))
+          .input('opening_qty', sql.Decimal(18, 2), toNum(row.openingQty, 0))
+          .input('output_qty', sql.Decimal(18, 2), toNum(row.outputQty, 0))
+          .input('input_qty', sql.Decimal(18, 2), toNum(row.inputQty, 0))
+          .input('loss_qty', sql.Decimal(18, 2), toNum(row.lossQty, 0))
+          .input('remaining_stock', sql.Decimal(18, 2), toNum(row.remainingStock, 0))
+          .input('sold_qty', sql.Decimal(18, 2), toNum(row.soldQty, 0))
+          .input('pending_sold_qty', sql.Decimal(18, 2), toNum(row.pendingSoldQty, 0))
+          .input('sold_tc', sql.NVarChar(100), toStr(row.soldTc, 100))
+          .input('buyer', sql.NVarChar(255), toOptStr(row.buyer, 255))
+          .input('status', sql.NVarChar(32), st)
+          .input('sort_order', sql.Int, idx)
+          .query(`
+            INSERT INTO dbo.mass_balance_ledger (
+              id, purchase_tc, standard, lot_no, opening_qty, output_qty, input_qty,
+              loss_qty, remaining_stock, sold_qty, pending_sold_qty, sold_tc, buyer, [status], sort_order
+            ) VALUES (
+              @id, @purchase_tc, @standard, @lot_no, @opening_qty, @output_qty, @input_qty,
+              @loss_qty, @remaining_stock, @sold_qty, @pending_sold_qty, @sold_tc, @buyer, @status, @sort_order
+            )
+          `);
+      }
+
+      if (lossRate !== undefined && Number.isFinite(Number(lossRate))) {
+        await new sql.Request(tx)
+          .input('key', sql.NVarChar(128), 'mass_balance_loss_rate')
+          .input('val', sql.NVarChar(sql.MAX), String(Number(lossRate)))
+          .query(`
+            MERGE dbo.app_settings AS target
+            USING (SELECT @key AS setting_key) AS src
+            ON (target.setting_key = src.setting_key)
+            WHEN MATCHED THEN
+              UPDATE SET setting_value = @val, updated_at = SYSUTCDATETIME()
+            WHEN NOT MATCHED THEN
+              INSERT (setting_key, setting_value) VALUES (@key, @val);
+          `);
+      }
+
+      await tx.commit();
+    } catch (err) {
+      try {
+        await tx.rollback();
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  };
+
   try {
-    await tx.begin();
-
-    await new sql.Request(tx).query('DELETE FROM dbo.mass_balance_purchases');
-    await new sql.Request(tx).query('DELETE FROM dbo.mass_balance_ledger');
-
-    for (const p of purchases) {
-      const std = p.standard === 'GRS' ? 'GRS' : 'RCS';
-      await new sql.Request(tx)
-        .input('tc_no', sql.NVarChar(100), toStr(p.tcNo, 100))
-        .input('standard', sql.NVarChar(16), std)
-        .input('total_inward', sql.Decimal(18, 2), toNum(p.totalInward, 0))
-        .input('current_balance', sql.Decimal(18, 2), toNum(p.currentBalance, 0))
-        .input('lot_no', sql.NVarChar(255), toStr(p.lotNo, 255))
-        .input('supplier_name', sql.NVarChar(255), toOptStr(p.supplierName, 255))
-        .input('shipment_date', sql.NVarChar(32), toOptStr(p.shipmentDate, 32))
-        .query(`
-          INSERT INTO dbo.mass_balance_purchases (tc_no, standard, total_inward, current_balance, lot_no, supplier_name, shipment_date)
-          VALUES (@tc_no, @standard, @total_inward, @current_balance, @lot_no, @supplier_name, @shipment_date)
-        `);
+    try {
+      await executeSaveTx();
+    } catch (err) {
+      if (isMissingColumnError(err)) {
+        await ensureSqlServerSchema(pool, true);
+        await ensureMassBalanceColumns(pool, true);
+        await executeSaveTx();
+      } else {
+        throw err;
+      }
     }
-
-    for (let idx = 0; idx < ledger.length; idx++) {
-      const row = ledger[idx];
-      const std = row.standard === 'GRS' ? 'GRS' : 'RCS';
-      const st = row.status === 'Certified' ? 'Certified' : 'Pending';
-      await new sql.Request(tx)
-        .input('id', sql.NVarChar(100), toStr(row.id, 100))
-        .input('purchase_tc', sql.NVarChar(100), toStr(row.purchaseTc, 100))
-        .input('standard', sql.NVarChar(16), std)
-        .input('lot_no', sql.NVarChar(255), toStr(row.lotNo, 255))
-        .input('opening_qty', sql.Decimal(18, 2), toNum(row.openingQty, 0))
-        .input('output_qty', sql.Decimal(18, 2), toNum(row.outputQty, 0))
-        .input('input_qty', sql.Decimal(18, 2), toNum(row.inputQty, 0))
-        .input('loss_qty', sql.Decimal(18, 2), toNum(row.lossQty, 0))
-        .input('remaining_stock', sql.Decimal(18, 2), toNum(row.remainingStock, 0))
-        .input('sold_qty', sql.Decimal(18, 2), toNum(row.soldQty, 0))
-        .input('pending_sold_qty', sql.Decimal(18, 2), toNum(row.pendingSoldQty, 0))
-        .input('sold_tc', sql.NVarChar(100), toStr(row.soldTc, 100))
-        .input('buyer', sql.NVarChar(255), toOptStr(row.buyer, 255))
-        .input('status', sql.NVarChar(32), st)
-        .input('sort_order', sql.Int, idx)
-        .query(`
-          INSERT INTO dbo.mass_balance_ledger (
-            id, purchase_tc, standard, lot_no, opening_qty, output_qty, input_qty,
-            loss_qty, remaining_stock, sold_qty, pending_sold_qty, sold_tc, buyer, [status], sort_order
-          ) VALUES (
-            @id, @purchase_tc, @standard, @lot_no, @opening_qty, @output_qty, @input_qty,
-            @loss_qty, @remaining_stock, @sold_qty, @pending_sold_qty, @sold_tc, @buyer, @status, @sort_order
-          )
-        `);
-    }
-
-    if (lossRate !== undefined && Number.isFinite(Number(lossRate))) {
-      await new sql.Request(tx)
-        .input('key', sql.NVarChar(128), 'mass_balance_loss_rate')
-        .input('val', sql.NVarChar(sql.MAX), String(Number(lossRate)))
-        .query(`
-          MERGE dbo.app_settings AS target
-          USING (SELECT @key AS setting_key) AS src
-          ON (target.setting_key = src.setting_key)
-          WHEN MATCHED THEN
-            UPDATE SET setting_value = @val, updated_at = SYSUTCDATETIME()
-          WHEN NOT MATCHED THEN
-            INSERT (setting_key, setting_value) VALUES (@key, @val);
-        `);
-    }
-
-    await tx.commit();
     res.json({ ok: true });
   } catch (err) {
-    try {
-      await tx.rollback();
-    } catch {
-      // ignore
-    }
     console.error('PUT /api/mass-balance error:', err);
     res.status(500).json({ ok: false, error: 'Failed to save Mass Balance to SQL Server' });
   }

@@ -156,6 +156,14 @@ BEGIN
 END
 GO
 
+-- Ensure columns exist on already-created databases
+IF COL_LENGTH(N'dbo.mass_balance_purchases', N'supplier_name') IS NULL
+  ALTER TABLE dbo.mass_balance_purchases ADD [supplier_name] NVARCHAR(255) NULL;
+GO
+IF COL_LENGTH(N'dbo.mass_balance_purchases', N'shipment_date') IS NULL
+  ALTER TABLE dbo.mass_balance_purchases ADD [shipment_date] NVARCHAR(32) NULL;
+GO
+
 -- 5. Mass Balance Consumption & Outward Ledger
 IF OBJECT_ID(N'dbo.mass_balance_ledger', N'U') IS NULL
 BEGIN

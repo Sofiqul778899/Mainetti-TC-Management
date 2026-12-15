@@ -151,8 +151,11 @@ async function ensureDatabaseExists(config: sql.config): Promise<void> {
   }
 }
 
-export async function ensureSqlServerSchema(pool: sql.ConnectionPool): Promise<void> {
-  if (schemaInitialized) return;
+export async function ensureSqlServerSchema(
+  pool: sql.ConnectionPool,
+  force = false
+): Promise<void> {
+  if (schemaInitialized && !force) return;
 
   const ddlStatements = getSchemaDdlStatements();
   for (const stmt of ddlStatements) {
