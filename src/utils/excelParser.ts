@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { PIData, UploadedFileInfo, TCStatus, PaymentStatus, DeliveryStatus, computeAutomatedTcStatus, isCancelledStatus, isCancelledOrder, isCancelledPi } from '../types/tc';
+import { PIData, UploadedFileInfo, TCStatus, PaymentStatus, DeliveryStatus, computeAutomatedTcStatus, isCancelledStatus, isCancelledOrder, isCancelledPi, normalizeDateStr } from '../types/tc';
 import { enrichPiListWithSavedChallanMap } from './deliveryReportParser';
 
 const STORAGE_KEY_DATA = 'MAINETTI_TC_DATA_V1';
@@ -15,22 +15,33 @@ function normalizeStr(str: any): string {
 
 // Convert Excel serial date or date string to YYYY-MM-DD
 function parseDateValue(value: any): string {
-  if (!value) return new Date().toISOString().slice(0, 10);
-
-  if (typeof value === 'number') {
-    const date = new Date((value - (25567 + 2)) * 86400 * 1000);
-    if (!isNaN(date.getTime())) {
-      return date.toISOString().slice(0, 10);
-    }
+  if (value === null || value === undefined || String(value).trim() === '') {
+    return new Date().toISOString().slice(0, 10);
   }
+  const normalized = normalizeDateStr(value);
+  return normalized || new Date().toISOString().slice(0, 10);
+}
 
+// Optional date parser returning undefined for empty/blank cells
+function parseOptionalDateValue(value: any): string | undefined {
+  if (value === null || value === undefined) return undefined;
   const str = String(value).trim();
-  const parsed = new Date(str);
-  if (!isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
-  }
+  if (!str || str === '-') return undefined;
+  const normalized = normalizeDateStr(value);
+  return normalized || undefined;
+}
 
-  return str;
+// Safe revision quantity parser (ignores accidental date strings like '1899-12-31')
+function parseRevisionQty(value: any): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const str = String(value).trim();
+  if (!str || str === '-') return undefined;
+  if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(str) || /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(str)) {
+    return 0;
+  }
+  const num = parseNumericCost(value);
+  if (num > 20 || num < 0) return 0;
+  return Math.floor(num);
 }
 
 // Calculate days between order date and today
@@ -85,6 +96,7 @@ function mapToPaymentStatus(value: any): PaymentStatus {
 function mapToDeliveryStatus(value: any): DeliveryStatus {
   if (!value) return 'Pending Dispatch';
   const s = String(value).toLowerCase().trim();
+  if (s.includes('pending')) return 'Pending Dispatch';
   if (s.includes('deliv') || s.includes('received')) return 'Delivered';
   if (s.includes('transit') || s.includes('way') || s.includes('sea') || s.includes('air')) return 'In Transit';
   if (s.includes('port') || s.includes('custom')) return 'Port Clearance';
@@ -196,16 +208,18 @@ const HEADER_KEYWORDS = [
   'expectedtcdate', 'expecteddate', 'deliverystatus', 'delivery', 'standard', 'qty', 'quantity'
 ];
 
-export async function parseExcelFile(
-  file: File,
-  forcedHeaderRowNumber?: number
-): Promise<{
+export interface ParsedExcelResult {
   validOrders: PIData[];
   fileInfo: UploadedFileInfo;
   allRawRows: any[];
   detectedHeaderRow: number;
   availableHeaderRows: { rowNumber: number; sampleText: string; score: number }[];
-}> {
+}
+
+export async function parseExcelFile(
+  file: File,
+  forcedHeaderRowNumber?: number
+): Promise<ParsedExcelResult> {
   const dataBuffer = await file.arrayBuffer();
   const workbook = XLSX.read(dataBuffer, { type: 'array' });
 
@@ -215,8 +229,17 @@ export async function parseExcelFile(
   // Read entire sheet as a 2D Array of rows
   const raw2D: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
 
+  return parseWorkbookRowsToPiData(raw2D, file.name, file.size, forcedHeaderRowNumber);
+}
+
+export function parseWorkbookRowsToPiData(
+  raw2D: any[][],
+  fileName: string,
+  fileSize: number,
+  forcedHeaderRowNumber?: number
+): ParsedExcelResult {
   if (raw2D.length === 0) {
-    throw new Error('The uploaded Excel file is empty.');
+    throw new Error('The uploaded Excel or CSV file is empty.');
   }
 
   // Scan first 10 rows to detect which row contains the Column Headers
@@ -297,13 +320,14 @@ export async function parseExcelFile(
   const piCol = findColIndex(['pi number', 'pi no', 'pino', 'pi#', 'proforma invoice', 'pi', 'orderno', 'order', 'invoice no', 'invoice']);
   const modelCol = findColIndex(['model', 'item model', 'model name', 'style', 'item code', 'model/item']);
   const descCol = findColIndex(['description', 'item description', 'product description', 'item name', 'desc', 'particulars']);
+  const tcCostCol = findColIndex(['tc cost (usd)', 'tc cost usd', 'tc cost', 'tccost', 'tc fee', 'tc amount']);
   const amountCol = findColIndex(['amount', 'total amount', 'total', 'tc cost', 'cost', 'tc fee', 'value', 'price', 'rate', 'unit price', 'usd', 'charge']);
   const rateCol = findColIndex(['rate', 'unit rate', 'unit price', 'price']);
   const buyerCol = findColIndex(['buyer', 'brand', 'retailer', 'client', 'buyer name', 'brand name']);
-  const customerCol = findColIndex(['customer', 'factory', 'vendor', 'supplier', 'garment factory', 'unit', 'party name', 'customer name']);
+  const customerCol = findColIndex(['garment factory / customer', 'customer', 'factory', 'vendor', 'supplier', 'garment factory', 'unit', 'party name', 'customer name']);
   const contactPersonCol = findColIndex(['createdby', 'created by', 'created_by', 'createdbyname', 'contact person', 'contactperson', 'creator', 'created user', 'entered by', 'prepared by', 'user', 'contact']);
   const orderDateCol = findColIndex(['order date', 'orderdate', 'po date', 'pi date', 'order dt', 'date']);
-  const piAgeCol = findColIndex(['pi age', 'age', 'days', 'pi age days', 'ageing']);
+  const piAgeCol = findColIndex(['pi age (days)', 'pi age days', 'pi age', 'age', 'days', 'ageing']);
   const orderStatusCol = findColIndex([
     'order status',
     'orderstatus',
@@ -319,15 +343,16 @@ export async function parseExcelFile(
   const expectedDateCol = findColIndex(['expected tc date', 'expected date', 'tc date', 'target date', 'due date', 'eta', 'delivery date']);
   const deliveryStatusCol = findColIndex(['delivery status', 'delivery', 'shipment status', 'shipping', 'dispatch', 'ship status']);
   const standardCol = findColIndex(['standard', 'cert standard', 'scope', 'grs', 'gots', 'fsc', 'certification']);
-  const certBodyCol = findColIndex(['cert body', 'certification body', 'auditor', 'inspection body']);
+  const certBodyCol = findColIndex(['certification body', 'cert body', 'auditor', 'inspection body']);
   const delivQtyCol = findColIndex([
+    'delivery qty (pcs)',
+    'delivery qty',
+    'delivery quantity',
     'deliverd qty',
     'deliverd quantity',
     'deliverd',
     'deliverdqty',
     'delivrd qty',
-    'delivery quantity',
-    'delivery qty',
     'delivered qty',
     'delivered quantity',
     'deliv qty',
@@ -342,6 +367,8 @@ export async function parseExcelFile(
     'actual deliv qty',
   ]);
   const orderQtyCol = findColIndex([
+    'order qty (pcs)',
+    'total order qty (pcs)',
     'order quantity',
     'order qty',
     'ordered quantity',
@@ -364,10 +391,12 @@ export async function parseExcelFile(
     'volume',
     'units',
   ]);
-  const balQtyCol = findColIndex(['balance quantity', 'balance qty', 'bal qty', 'remaining qty', 'balance pcs', 'bal pcs', 'undelivered qty']);
+  const balQtyCol = findColIndex(['balance qty (pcs)', 'balance quantity', 'balance qty', 'bal qty', 'remaining qty', 'balance pcs', 'bal pcs', 'undelivered qty']);
   const poRefCol = findColIndex(['po reference', 'po ref', 'po number', 'po#', 'buyer po', 'po no']);
   const invoiceNumberCol = findColIndex(['invoice number', 'invoice no', 'inv no', 'invoice#', 'inv#', 'commercial invoice', 'commercial invoice no', 'invoice']);
   const invoiceDateCol = findColIndex(['invoice date', 'inv date', 'commercial invoice date', 'inv dt', 'invoice dt', 'commercial date']);
+  const challanCol = findColIndex(['challan number', 'challan no', 'last challan no', 'last delivery challan no', 'dc no', 'challan#']);
+  const notesCol = findColIndex(['notes / reason', 'notes/reason', 'notes', 'reason', 'remarks']);
   const styleCol = findColIndex(['style no', 'style', 'styleno', 'item style', 'style#', 'buyer style']);
   const widthCol = findColIndex(['width', 'w(mm)', 'w (mm)', 'w', 'width(mm)', 'width mm']);
   const lengthCol = findColIndex(['length', 'l(mm)', 'l (mm)', 'l', 'length(mm)', 'length mm', 'height']);
@@ -389,6 +418,7 @@ export async function parseExcelFile(
   const finalTcReceivedDateCol = findColIndex(['final tc received date', 'final tc date', 'final received date', 'tc received date', 'received tc date']);
   const tcNumberCol = findColIndex(['tc number', 'tc no', 'tc#', 't.c no', 'certificate number', 'cert number', 'certificate no', 'cert no']);
 
+  const isTcMasterExportFormat = tcCostCol !== -1;
   const dataRows = raw2D.slice(headerRowIndex + 1);
 
   // Group by PI or process row-by-row
@@ -424,6 +454,8 @@ export async function parseExcelFile(
     tcNumber?: string;
     invoiceNumber?: string;
     invoiceDate?: string;
+    lastChallanNumber?: string;
+    notes?: string;
     contactPerson?: string;
     model?: string;
     customerAddress?: string;
@@ -456,7 +488,11 @@ export async function parseExcelFile(
     };
 
     const rowText = rowArray.map((c) => String(c || '').trim()).join(' ');
-    const normRowText = normalizeStr(rowText);
+    const nonNotesRowText = rowArray
+      .filter((_, idx) => idx !== notesCol)
+      .map((c) => String(c || '').trim())
+      .join(' ');
+    const normRowText = normalizeStr(nonNotesRowText);
 
     // Skip footer / total / grand total summary rows in Excel
     if (
@@ -472,14 +508,15 @@ export async function parseExcelFile(
     const rawPi = getCell(piCol, '').trim();
     const modelVal = getCell(modelCol);
     const descVal = getCell(descCol);
-    const isThisRowTcCost = isTcCostLine(modelVal, descVal, rowText);
+    const isThisRowTcCost = isTcCostLine(modelVal, descVal, nonNotesRowText);
+    const explicitTcCostVal = tcCostCol !== -1 ? parseNumericCost(rowArray[tcCostCol]) : 0;
 
     // If raw PI is empty:
     // If we have a lastSeenPiNumber and this row is an item/TC line, attach to previous PI
     // Otherwise, skip this row entirely (do NOT create ghost PIs like PI-2026-xxxx)
     let piNumber = rawPi;
     if (!piNumber) {
-      if (lastSeenPiNumber && (isThisRowTcCost || modelVal || descVal)) {
+      if (lastSeenPiNumber && (isThisRowTcCost || modelVal || descVal || explicitTcCostVal > 0)) {
         piNumber = lastSeenPiNumber;
       } else {
         // Skip unidentifiable rows
@@ -489,15 +526,15 @@ export async function parseExcelFile(
       lastSeenPiNumber = piNumber;
     }
 
-    // Extract amount/cost from this row
-    let rowAmount = 0;
-    if (amountCol !== -1) {
+    // Extract amount/cost from this row (prefer explicit TC Cost column when present)
+    let rowAmount = explicitTcCostVal;
+    if (rowAmount === 0 && amountCol !== -1 && amountCol !== tcCostCol) {
       rowAmount = parseNumericCost(rowArray[amountCol]);
     }
     if (rowAmount === 0 && rateCol !== -1) {
       rowAmount = parseNumericCost(rowArray[rateCol]);
     }
-    if (rowAmount === 0) {
+    if (rowAmount === 0 && !isTcMasterExportFormat) {
       for (const cell of rowArray) {
         const num = parseNumericCost(cell);
         if (num > 0 && num < 10000) {
@@ -509,21 +546,22 @@ export async function parseExcelFile(
 
     const rawBuyer = getCell(buyerCol, '');
     if (rawBuyer) lastSeenBuyer = rawBuyer;
-    const buyer = rawBuyer || lastSeenBuyer || 'Global Buyer';
+    const buyer = rawBuyer || (!rawPi ? lastSeenBuyer : '') || 'Global Buyer';
 
     const rawCust = getCell(customerCol, '');
     if (rawCust) lastSeenCustomer = rawCust;
-    const customer = rawCust || lastSeenCustomer || 'Partner Garment Factory';
+    const customer = rawCust || (!rawPi ? lastSeenCustomer : '') || 'Partner Garment Factory';
 
-    const rawOrderDate = orderDateCol !== -1 && rowArray[orderDateCol] ? parseDateValue(rowArray[orderDateCol]) : '';
+    const rawOrderDate = parseOptionalDateValue(orderDateCol !== -1 ? rowArray[orderDateCol] : undefined) || '';
     if (rawOrderDate) lastSeenOrderDate = rawOrderDate;
-    const orderDate = rawOrderDate || lastSeenOrderDate || '2026-08-15';
+    const orderDate = rawOrderDate || (!rawPi ? lastSeenOrderDate : '') || '2026-08-15';
 
-    const rawExpectedDate = expectedDateCol !== -1 && rowArray[expectedDateCol] ? parseDateValue(rowArray[expectedDateCol]) : '';
+    const rawExpectedDate = parseOptionalDateValue(expectedDateCol !== -1 ? rowArray[expectedDateCol] : undefined) || '';
     if (rawExpectedDate) lastSeenExpectedDate = rawExpectedDate;
-    const expectedTcDate = rawExpectedDate || lastSeenExpectedDate || '2026-09-20';
+    const expectedTcDate = rawExpectedDate || (!rawPi ? lastSeenExpectedDate : '') || '2026-09-20';
 
-    const calculatedAge = piAgeCol !== -1 && parseNumericCost(rowArray[piAgeCol]) > 0
+    const hasExplicitPiAge = piAgeCol !== -1 && String(rowArray[piAgeCol] ?? '').trim() !== '';
+    const calculatedAge = hasExplicitPiAge
       ? parseNumericCost(rowArray[piAgeCol])
       : calculateAgeDays(orderDate);
 
@@ -531,19 +569,19 @@ export async function parseExcelFile(
     const rawStatus = getCell(tcStatusCol, '');
     const tcStatus = mapToTcStatus(rawStatus, isPastDue && !rawStatus.toLowerCase().includes('issued'));
     const paymentStatus = paymentStatusCol !== -1 ? mapToPaymentStatus(rowArray[paymentStatusCol]) : 'Pending';
-    const deliveryStatus = deliveryStatusCol !== -1 ? mapToDeliveryStatus(rowArray[deliveryStatusCol]) : 'In Transit';
+    const deliveryStatus = deliveryStatusCol !== -1 ? mapToDeliveryStatus(rowArray[deliveryStatusCol]) : 'Pending Dispatch';
 
     const rawStandard = getCell(standardCol, '');
     if (rawStandard) lastSeenStandard = rawStandard;
-    const standard = rawStandard || lastSeenStandard || 'GRS 4.0';
+    const standard = rawStandard || (!rawPi ? lastSeenStandard : '') || 'GRS 4.0';
 
     const rawCertBody = getCell(certBodyCol, '');
     if (rawCertBody) lastSeenCertBody = rawCertBody;
-    const certBody = rawCertBody || lastSeenCertBody || 'Control Union';
+    const certBody = rawCertBody || (!rawPi ? lastSeenCertBody : '') || 'Control Union';
 
     const rawPoRef = getCell(poRefCol, '');
     if (rawPoRef) lastSeenPoRef = rawPoRef;
-    const poReference = rawPoRef || lastSeenPoRef || `PO-${Math.floor(100000 + Math.random() * 900000)}`;
+    const poReference = rawPoRef || (!rawPi ? lastSeenPoRef : '') || '';
 
     // Composite group key based strictly on PI Number + Customer
     const normPi = piNumber.trim().toUpperCase();
@@ -563,7 +601,7 @@ export async function parseExcelFile(
       normRowText.includes('ordercancelled') ||
       normRowText.includes('ordercanceled') ||
       normRowText.includes('statuscancel') ||
-      rowArray.some((cell: any) => isCancelledStatus(cell));
+      rowArray.some((cell: any, idx: number) => idx !== notesCol && isCancelledStatus(cell));
 
     if (isThisRowCancelled) {
       cancelledGroupKeys.add(groupKey);
@@ -593,14 +631,14 @@ export async function parseExcelFile(
       return;
     }
 
-    const tcReqDate = tcRequestDateCol !== -1 && rowArray[tcRequestDateCol] ? parseDateValue(rowArray[tcRequestDateCol]) : undefined;
-    const recCommDate = receivedCommDocCol !== -1 && rowArray[receivedCommDocCol] ? parseDateValue(rowArray[receivedCommDocCol]) : undefined;
-    const draftDate = draftTcDateCol !== -1 && rowArray[draftTcDateCol] ? parseDateValue(rowArray[draftTcDateCol]) : undefined;
-    const draftConfDate = draftConfirmDateCol !== -1 && rowArray[draftConfirmDateCol] ? parseDateValue(rowArray[draftConfirmDateCol]) : undefined;
-    const revQty = revisionQtyCol !== -1 ? parseNumericCost(rowArray[revisionQtyCol]) : undefined;
-    const finalApplyDate = finalTcApplyDateCol !== -1 && rowArray[finalTcApplyDateCol] ? parseDateValue(rowArray[finalTcApplyDateCol]) : undefined;
-    const finalRecDate = finalTcReceivedDateCol !== -1 && rowArray[finalTcReceivedDateCol] ? parseDateValue(rowArray[finalTcReceivedDateCol]) : undefined;
-    const tcNum = tcNumberCol !== -1 && rowArray[tcNumberCol] ? String(rowArray[tcNumberCol]).trim() : undefined;
+    const tcReqDate = tcRequestDateCol !== -1 ? parseOptionalDateValue(rowArray[tcRequestDateCol]) : undefined;
+    const recCommDate = receivedCommDocCol !== -1 ? parseOptionalDateValue(rowArray[receivedCommDocCol]) : undefined;
+    const draftDate = draftTcDateCol !== -1 ? parseOptionalDateValue(rowArray[draftTcDateCol]) : undefined;
+    const draftConfDate = draftConfirmDateCol !== -1 ? parseOptionalDateValue(rowArray[draftConfirmDateCol]) : undefined;
+    const revQty = revisionQtyCol !== -1 ? parseRevisionQty(rowArray[revisionQtyCol]) : undefined;
+    const finalApplyDate = finalTcApplyDateCol !== -1 ? parseOptionalDateValue(rowArray[finalTcApplyDateCol]) : undefined;
+    const finalRecDate = finalTcReceivedDateCol !== -1 ? parseOptionalDateValue(rowArray[finalTcReceivedDateCol]) : undefined;
+    const tcNum = tcNumberCol !== -1 && String(rowArray[tcNumberCol] ?? '').trim() ? String(rowArray[tcNumberCol]).trim() : undefined;
 
     // Read raw row quantities
     const rawRowOrderQ = orderQtyCol !== -1 ? parseNumericCost(rowArray[orderQtyCol]) : 0;
@@ -611,13 +649,15 @@ export async function parseExcelFile(
     const parsedDelivQ = rawRowDelivQ;
     const parsedBalQ = rawRowBalQ;
 
-    const invNum = invoiceNumberCol !== -1 && rowArray[invoiceNumberCol] ? String(rowArray[invoiceNumberCol]).trim() : undefined;
-    const invDate = invoiceDateCol !== -1 && rowArray[invoiceDateCol] ? parseDateValue(rowArray[invoiceDateCol]) : undefined;
-    const rawContactPerson = contactPersonCol !== -1 && rowArray[contactPersonCol] ? String(rowArray[contactPersonCol]).trim() : undefined;
-    const rawCustAddr = customerAddressCol !== -1 && rowArray[customerAddressCol] ? String(rowArray[customerAddressCol]).trim() : undefined;
-    const rawDelivAddr = deliveryAddressCol !== -1 && rowArray[deliveryAddressCol] ? String(rowArray[deliveryAddressCol]).trim() : undefined;
-    const rawDelivComp = deliverToCompanyCol !== -1 && rowArray[deliverToCompanyCol] ? String(rowArray[deliverToCompanyCol]).trim() : undefined;
-    const rawVanNo = deliveryVanNoCol !== -1 && rowArray[deliveryVanNoCol] ? String(rowArray[deliveryVanNoCol]).trim() : undefined;
+    const invNum = invoiceNumberCol !== -1 && String(rowArray[invoiceNumberCol] ?? '').trim() ? String(rowArray[invoiceNumberCol]).trim() : undefined;
+    const invDate = invoiceDateCol !== -1 ? parseOptionalDateValue(rowArray[invoiceDateCol]) : undefined;
+    const rawChallan = challanCol !== -1 && String(rowArray[challanCol] ?? '').trim() ? String(rowArray[challanCol]).trim() : undefined;
+    const rawNotes = notesCol !== -1 && String(rowArray[notesCol] ?? '').trim() ? String(rowArray[notesCol]).trim() : undefined;
+    const rawContactPerson = contactPersonCol !== -1 && String(rowArray[contactPersonCol] ?? '').trim() ? String(rowArray[contactPersonCol]).trim() : undefined;
+    const rawCustAddr = customerAddressCol !== -1 && String(rowArray[customerAddressCol] ?? '').trim() ? String(rowArray[customerAddressCol]).trim() : undefined;
+    const rawDelivAddr = deliveryAddressCol !== -1 && String(rowArray[deliveryAddressCol] ?? '').trim() ? String(rowArray[deliveryAddressCol]).trim() : undefined;
+    const rawDelivComp = deliverToCompanyCol !== -1 && String(rowArray[deliverToCompanyCol] ?? '').trim() ? String(rowArray[deliverToCompanyCol]).trim() : undefined;
+    const rawVanNo = deliveryVanNoCol !== -1 && String(rowArray[deliveryVanNoCol] ?? '').trim() ? String(rowArray[deliveryVanNoCol]).trim() : undefined;
 
     if (!piGroups[groupKey]) {
       piGroups[groupKey] = {
@@ -632,6 +672,8 @@ export async function parseExcelFile(
         deliveryStatus,
         invoiceNumber: invNum,
         invoiceDate: invDate,
+        lastChallanNumber: rawChallan,
+        notes: rawNotes,
         contactPerson: rawContactPerson,
         customerAddress: rawCustAddr,
         deliveryAddress: rawDelivAddr,
@@ -676,6 +718,9 @@ export async function parseExcelFile(
     if (finalRecDate && !group.finalTcReceivedDate) group.finalTcReceivedDate = finalRecDate;
     if (tcNum && !group.tcNumber) group.tcNumber = tcNum;
     if (invNum && !group.invoiceNumber) group.invoiceNumber = invNum;
+    if (invDate && !group.invoiceDate) group.invoiceDate = invDate;
+    if (rawChallan && !group.lastChallanNumber) group.lastChallanNumber = rawChallan;
+    if (rawNotes && !group.notes) group.notes = rawNotes;
     if (modelVal && !group.model && !isThisRowTcCost && !isNonProductChargeLine(modelVal)) {
       group.model = modelVal;
     }
@@ -684,28 +729,38 @@ export async function parseExcelFile(
     if (group.buyer === 'Global Buyer' && buyer !== 'Global Buyer') group.buyer = buyer;
     if (group.customer === 'Partner Garment Factory' && customer !== 'Partner Garment Factory') group.customer = customer;
 
-    const isThisRowNonProduct = isNonProductChargeLine(modelVal, descVal, rowText);
+    const isThisRowNonProduct = !isThisRowTcCost && isNonProductChargeLine(modelVal, descVal, nonNotesRowText);
 
     if (isThisRowTcCost) {
       group.hasExplicitTcCostLine = true;
-      group.tcCostSum += rowAmount > 0 ? rowAmount : 250; // default standard TC cost if blank
-    } else if (isThisRowNonProduct) {
-      // Non-product fee/charge line (e.g. Transportation Cost, Documentation Charge, etc.)
-      // Strictly do NOT sum into physical product quantities!
+      const costToAdd = explicitTcCostVal > 0 ? explicitTcCostVal : (rowAmount > 0 ? rowAmount : 250);
+      group.tcCostSum += costToAdd;
     } else {
-      // Genuine physical product item line -> Sum product order quantity!
-      if (parsedOrderQ > 1) {
-        group.productOrderQtySum += parsedOrderQ;
-      } else if (parsedOrderQ > 0 && !group.hasExplicitTcCostLine) {
-        group.productOrderQtySum += parsedOrderQ;
+      // TC Master Export rows carry an explicit TC Cost (USD) column on the same row as product quantities
+      if (tcCostCol !== -1 && explicitTcCostVal > 0) {
+        group.hasExplicitTcCostLine = true;
+        group.tcCostSum += explicitTcCostVal;
+      } else if (
+        amountCol !== -1 &&
+        amountCol !== tcCostCol &&
+        rawHeaders[amountCol] &&
+        normalizeStr(rawHeaders[amountCol]).includes('tccost') &&
+        rowAmount > 0
+      ) {
+        group.hasExplicitTcCostLine = true;
+        group.tcCostSum += rowAmount;
       }
-      if (parsedDelivQ > 0) group.productDelivQtySum += parsedDelivQ;
-      if (parsedBalQ > 0) group.productBalQtySum += parsedBalQ;
-    }
 
-    if (amountCol !== -1 && rawHeaders[amountCol] && normalizeStr(rawHeaders[amountCol]).includes('tccost') && rowAmount > 0) {
-      group.hasExplicitTcCostLine = true;
-      group.tcCostSum += rowAmount;
+      if (!isThisRowNonProduct) {
+        // Genuine physical product item line -> Sum product order/delivery/balance quantities!
+        if (parsedOrderQ > 1 || (isTcMasterExportFormat && parsedOrderQ > 0)) {
+          group.productOrderQtySum += parsedOrderQ;
+        } else if (parsedOrderQ > 0 && !group.hasExplicitTcCostLine) {
+          group.productOrderQtySum += parsedOrderQ;
+        }
+        if (parsedDelivQ > 0) group.productDelivQtySum += parsedDelivQ;
+        if (parsedBalQ > 0) group.productBalQtySum += parsedBalQ;
+      }
     }
   });
 
@@ -773,7 +828,10 @@ export async function parseExcelFile(
         const dVal = descCol !== -1 && rowArr[descCol] !== undefined ? String(rowArr[descCol]).trim() : '';
         const rowStyle = styleCol !== -1 && rowArr[styleCol] ? String(rowArr[styleCol]).trim() : '';
         const rowPO = poRefCol !== -1 && rowArr[poRefCol] ? String(rowArr[poRefCol]).trim() : '';
-        const rTxt = rowArr.map((c: any) => String(c || '').trim()).join(' ');
+        const rTxt = rowArr
+          .filter((_: any, cIdx: number) => cIdx !== notesCol)
+          .map((c: any) => String(c || '').trim())
+          .join(' ');
 
         // STRICT USER DIRECTIVE: Exclude all service charges, Transportation Cost, Documentation Charge, TC Cost, etc.!
         if (
@@ -875,9 +933,12 @@ export async function parseExcelFile(
         deliveryAddress: group.deliveryAddress || group.customerAddress,
         deliverToCompany: group.deliverToCompany,
         deliveryVanNo: group.deliveryVanNo,
+        lastChallanNumber: group.lastChallanNumber,
+        allChallanNumbers: group.lastChallanNumber ? [group.lastChallanNumber] : undefined,
+        deliveryCount: group.lastChallanNumber ? 1 : undefined,
         poReference: group.poReference,
         season: 'FY2026 / Active',
-        notes: `Extracted from Excel (${file.name}) where Model/Description contains 'TRANSACTION CERTIFICATE COST'. Cost: $${group.tcCostSum} USD.`,
+        notes: group.notes || `Extracted from Excel (${fileName}) where Model/Description contains 'TRANSACTION CERTIFICATE COST'. Cost: $${group.tcCostSum} USD.`,
         productItems: extractedProductItems,
         tcRequestDate: group.tcRequestDate,
         receivedCommercialDocDate: group.receivedCommercialDocDate,
@@ -906,8 +967,8 @@ export async function parseExcelFile(
   }
 
   const fileInfo: UploadedFileInfo = {
-    fileName: file.name,
-    fileSize: file.size,
+    fileName,
+    fileSize,
     uploadDate: new Date().toLocaleString(),
     totalRowsFound: dataRows.length,
     validRowsWithTcCost: validOrders.length,

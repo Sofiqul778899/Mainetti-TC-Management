@@ -198,7 +198,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
 
       if (validOrders.length === 0) {
         throw new Error(
-          `Scanned "${file.name}" (Header Row: ${detectedHeaderRow}), but found NO rows matching 'TRANSACTION CERTIFICATE COST' in the Model or Description columns. Please ensure your Excel file has lines labeled 'TRANSACTION CERTIFICATE COST' with an amount/cost.`
+          `Scanned "${file.name}" (Header Row: ${detectedHeaderRow}), but found NO rows with 'TRANSACTION CERTIFICATE COST' or a 'TC Cost (USD)' column. Please upload a Master Production Report or an exported TC Master CSV/Excel file.`
         );
       }
 
@@ -471,8 +471,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
             <div className="bg-white border border-slate-200 rounded-sm p-2 px-3 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
               <div className="flex items-center gap-1.5 text-xs text-slate-700">
                 <FileSpreadsheet className="w-4 h-4 text-[#1e3a8a]" />
-                <span className="font-bold text-[#0b1b3d] uppercase tracking-wide">1. Master Production Report</span>
-                <span className="text-[10px] text-slate-400 font-mono">Header Row:</span>
+                <span className="font-bold text-[#0b1b3d] uppercase tracking-wide">1. Master Report / TC Master CSV</span>
               </div>
 
               <div className="flex items-center gap-1">
@@ -537,12 +536,9 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
                 <UploadCloud className="w-5 h-5 text-[#0b1b3d]" />
               </div>
 
-              <h3 className="text-xs font-bold text-[#0b1b3d] mb-0.5">
-                Drag & Drop Master Production Report (.xlsx, .csv)
+              <h3 className="text-xs font-bold text-[#0b1b3d] mb-3">
+                Drag &amp; Drop Master Production Report or TC Master CSV (.xlsx, .xls, .csv)
               </h3>
-              <p className="text-[11px] text-slate-500 mb-3 max-w-md">
-                Extracts orders with <strong className="text-slate-800">Model/Description</strong> = <strong className="text-blue-900">"TRANSACTION CERTIFICATE COST"</strong>.
-              </p>
 
               <div className="flex items-center gap-3">
                 <label
@@ -559,7 +555,7 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
                   ) : (
                     <>
                       <FileSpreadsheet className="w-3.5 h-3.5 text-blue-200" />
-                      <span>Browse Master Report</span>
+                      <span>Browse Master Report / CSV</span>
                     </>
                   )}
                 </label>
@@ -573,9 +569,6 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
               <div className="flex items-center gap-1.5 text-xs">
                 <Truck className="w-4 h-4 text-emerald-300" />
                 <span className="font-bold tracking-wide uppercase">2. Delivery Report Upload</span>
-                <span className="text-[10px] text-emerald-200 font-mono">
-                  (Extracts PI-Wise Last Delivery Challan Number)
-                </span>
               </div>
               <span className="text-[10px] font-mono bg-emerald-800 text-emerald-100 px-1.5 py-0.5 rounded-xs font-semibold">
                 Challan Sync
@@ -608,12 +601,9 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
                 <Truck className="w-5 h-5 text-emerald-800" />
               </div>
 
-              <h3 className="text-xs font-bold text-emerald-950 mb-0.5">
-                Drag & Drop Delivery Report Excel File (.xlsx, .csv)
+              <h3 className="text-xs font-bold text-emerald-950 mb-3">
+                Drag &amp; Drop Delivery Report Excel File (.xlsx, .csv)
               </h3>
-              <p className="text-[11px] text-slate-600 mb-3 max-w-md">
-                Scans all rows, groups by <strong className="text-slate-900">PI Number</strong>, and pulls the <strong className="text-emerald-900 font-bold">PI-wise LAST Delivery Challan Number</strong> into the system.
-              </p>
 
               <div className="flex items-center gap-3">
                 <label
@@ -634,14 +624,6 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
                     </>
                   )}
                 </label>
-              </div>
-
-              <div className="mt-3 pt-3 border-t border-emerald-200/60 w-full flex items-center justify-center gap-3 text-[11px] text-emerald-800 font-mono">
-                <span>Auto-Pulls Last Challan No</span>
-                <span>·</span>
-                <span>Handles Multiple Deliveries per PI</span>
-                <span>·</span>
-                <span>Syncs to Gate Pass & Declaration</span>
               </div>
             </div>
           </div>
@@ -689,7 +671,6 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
                     <span className="text-sm font-bold font-mono text-emerald-700 tabular-nums">
                       {activeFileInfo.validRowsWithTcCost}
                     </span>
-                    <span className="text-[10px] text-slate-400 block">Kept in system</span>
                   </div>
 
                   <div className="p-2 bg-slate-50 rounded-sm border border-slate-200">
@@ -697,7 +678,6 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
                     <span className="text-sm font-bold font-mono text-slate-500 tabular-nums">
                       {activeFileInfo.filteredOutZeroCostRows}
                     </span>
-                    <span className="text-[10px] text-red-600 block">Filtered out</span>
                   </div>
                 </div>
 
@@ -800,12 +780,9 @@ export const ExcelUploadView: React.FC<ExcelUploadViewProps> = ({
             <div className="flex items-center gap-2">
               <Filter className="w-4 h-4 text-[#0b1b3d]" />
               <h3 className="text-xs font-bold text-[#0b1b3d] uppercase tracking-wide">
-                Extracted PIs with 'TRANSACTION CERTIFICATE COST' ({currentData.length} records)
+                Extracted PIs with &apos;TRANSACTION CERTIFICATE COST&apos; ({currentData.length} records)
               </h3>
             </div>
-            <span className="text-[11px] font-mono text-slate-500">
-              Saved in LocalStorage
-            </span>
           </div>
 
           <div className="overflow-x-auto max-h-96">

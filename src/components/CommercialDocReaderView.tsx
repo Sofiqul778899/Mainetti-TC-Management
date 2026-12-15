@@ -662,14 +662,9 @@ export const CommercialDocReaderView: React.FC = () => {
             <FileSpreadsheet className="w-5 h-5 text-blue-300" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-[#0b1b3d] uppercase tracking-wide">
-                Commercial Doc Multi-Sheet Reader & PDF Exporter
-              </h1>
-              <span className="text-[10px] bg-emerald-50 text-emerald-800 font-mono font-bold px-1.5 py-0.2 rounded-xs border border-emerald-200">
-                Universal Multi-Sheet Viewer
-              </span>
-            </div>
+            <h1 className="text-sm font-bold text-[#0b1b3d] uppercase tracking-wide">
+              Commercial Doc Multi-Sheet Reader & PDF Exporter
+            </h1>
           </div>
         </div>
 
@@ -794,9 +789,6 @@ export const CommercialDocReaderView: React.FC = () => {
               <h3 className="text-sm font-bold text-slate-800">
                 Drag & Drop Multi-Sheet Commercial Document Here
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
-                Reads <strong>all sheets</strong> in the workbook simultaneously (Commercial Invoice, Packing List, Challan, PI, etc.) with instant PDF download and same-to-same view for each sheet.
-              </p>
             </div>
             <div className="pt-2">
               <span className="inline-block px-4 py-1.5 bg-[#0b1b3d] text-white text-xs font-bold rounded-sm shadow-xs">

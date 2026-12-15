@@ -798,7 +798,6 @@ export default function App() {
     return (
       <LoginView
         authStatus={authStatus}
-        sqlHealth={sqlHealth}
         onAuthenticated={handleAuthenticated}
       />
     );

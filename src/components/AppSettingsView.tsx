@@ -594,13 +594,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <h1 className="text-base sm:text-lg font-bold text-[#0b1b3d] tracking-tight">
             App Setting
           </h1>
-          <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5 flex-wrap">
-            <span>Workspace Controls</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">{piData.length} PIs Loaded</span>
-            <span aria-hidden="true">·</span>
-            <span>{sqlHealth?.connected ? 'SQL Server Connected' : 'Local Browser Storage'}</span>
-          </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
@@ -701,9 +694,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-4">
             <div className="border-b border-slate-100 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900">Workspace Preferences</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Configure startup page, header fiscal stamp, and operator profile.
-              </p>
             </div>
 
             <div className="space-y-3">
@@ -791,9 +781,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
             <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Sidebar Module Visibility</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Show or hide optional pages from the left navigation menu.
-                </p>
               </div>
               <button
                 type="button"

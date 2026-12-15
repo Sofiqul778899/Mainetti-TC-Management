@@ -49,6 +49,11 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas-pro';
+import {
+  calculateChallanTotals,
+  formatChallanQty,
+  resolveItemBalanceQty,
+} from '../utils/challanHelpers';
 
 export interface ChallanItem {
   id: string;
@@ -195,6 +200,7 @@ function extractProductItemsFromPis(pis: PIData[]): ChallanItem[] {
           }
         }
 
+        const delivQ = it.deliveryQty || p.deliveryQuantity || oQty;
         result.push({
           id: `item-${p.id}-${it.id || sl}`,
           slNo: sl,
@@ -205,9 +211,9 @@ function extractProductItemsFromPis(pis: PIData[]): ChallanItem[] {
           gusset: it.gusset !== undefined && it.gusset !== '' ? it.gusset : '-',
           flap: it.flap !== undefined && it.flap !== '' ? it.flap : '-',
           orderQty: oQty,
-          deliveryQty: it.deliveryQty || p.deliveryQuantity || oQty,
+          deliveryQty: delivQ,
           pktBox: resolvedPktBox,
-          balanceQty: it.balanceQty !== undefined && it.balanceQty !== '' ? it.balanceQty : '-',
+          balanceQty: resolveItemBalanceQty(oQty, delivQ, it.balanceQty),
         });
       });
     } else {
@@ -221,7 +227,6 @@ function extractProductItemsFromPis(pis: PIData[]): ChallanItem[] {
         : (p.productDescription || 'POLYBAGS');
 
       const delivQ = p.deliveryQuantity && p.deliveryQuantity > 0 ? p.deliveryQuantity : orderQ;
-      const bal = Math.max(0, orderQ - delivQ);
       const sl = result.length + 1;
 
       const styleRef = p.poReference
@@ -245,7 +250,7 @@ function extractProductItemsFromPis(pis: PIData[]): ChallanItem[] {
         orderQty: orderQ,
         deliveryQty: delivQ,
         pktBox: resolvedPktBox,
-        balanceQty: bal === 0 ? '-' : bal,
+        balanceQty: resolveItemBalanceQty(orderQ, delivQ),
       });
     }
   });
@@ -270,6 +275,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
   // Printable Reference
   const printRef = useRef<HTMLDivElement>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfExportError, setPdfExportError] = useState<string | null>(null);
+  const [showSignatureOnChallan, setShowSignatureOnChallan] = useState(true);
 
   // Available buyers & customers
   const buyersList = useMemo(() => {
@@ -558,7 +565,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
   const handleUpdateItem = (index: number, field: keyof ChallanItem, value: any) => {
     setItems((prev) => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
+      const nextItem = { ...updated[index], [field]: value };
+      if (field === 'orderQty' || field === 'deliveryQty') {
+        nextItem.balanceQty = resolveItemBalanceQty(nextItem.orderQty, nextItem.deliveryQty);
+      }
+      updated[index] = nextItem;
       if (field === 'pktBox') {
         persistPacketsToStorage(updated);
       }
@@ -639,12 +650,8 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
   };
 
   // Calculations
-  const totalOrderQty = items.reduce((sum, it) => sum + (Number(it.orderQty) || 0), 0);
-  const totalDeliveryQty = items.reduce((sum, it) => sum + (Number(it.deliveryQty) || 0), 0);
-  const totalPktBoxes = items.reduce((sum, it) => {
-    const num = Number(it.pktBox);
-    return !isNaN(num) ? sum + num : sum;
-  }, 0);
+  const { totalOrderQty, totalDeliveryQty, totalPktBoxes, totalBalanceQty } =
+    calculateChallanTotals(items);
 
   // Print Action
   const handleDirectPrint = () => {
@@ -657,6 +664,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
     const element = printRef.current;
     if (!element) return;
 
+    setPdfExportError(null);
     // Try automated PDF generation
     setIsExportingPdf(true);
     try {
@@ -680,11 +688,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
           inputs.forEach((input: any) => {
             const val = input.value !== undefined && input.value !== null ? String(input.value) : '';
             const span = clonedDoc.createElement('span');
-            span.textContent = val.trim() ? val : (input.placeholder || '-');
+            span.textContent = val.trim() ? val : (input.placeholder || '');
             span.className = input.className;
             span.style.display = 'inline-block';
             span.style.width = '100%';
-            span.style.textAlign = 'center';
+            span.style.textAlign = input.className?.includes('text-right') ? 'right' : 'center';
             span.style.border = 'none';
             span.style.background = 'transparent';
             span.style.color = '#000000';
@@ -696,11 +704,11 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
             }
           });
 
-          // Ensure table header elements keep explicit peach/orange header background (#fcd9be)
-          const ths = clonedTarget.querySelectorAll('th, tr.bg-\\[\\#fcd9be\\]');
-          ths.forEach((th: any) => {
-            th.style.backgroundColor = '#fcd9be';
-            th.style.color = '#000000';
+          // Preserve explicit peach background ONLY on marked peach cells so MEASUREMENT/MM white cells stay white
+          const peachCells = clonedTarget.querySelectorAll('.challan-peach-cell');
+          peachCells.forEach((cell: any) => {
+            cell.style.backgroundColor = '#f8cbad';
+            cell.style.color = '#000000';
           });
         },
       });
@@ -728,7 +736,7 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
       }
     } catch (error) {
       console.error('PDF export failed:', error);
-      alert('PDF export failed. Try using the "Print / Print to PDF" button instead.');
+      setPdfExportError('PDF export failed. Try using the "Print / Print to PDF" button instead.');
     } finally {
       setIsExportingPdf(false);
     }
@@ -806,6 +814,22 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
           </button>
         </div>
       </div>
+
+      {pdfExportError && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 text-red-800 px-3 py-2 rounded-sm text-xs flex items-center justify-between"
+        >
+          <span>{pdfExportError}</span>
+          <button
+            type="button"
+            onClick={() => setPdfExportError(null)}
+            className="text-red-600 hover:text-red-900 font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Main Studio Grid: Left Side Controls & Multi-PI Picker | Right Side Live A4 Sheet Preview */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
@@ -1019,57 +1043,69 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
             </div>
 
             {/* Seal & Signature (Red Box) Customizer */}
-            <div className="p-2 bg-red-50/40 border border-red-300 rounded-xs flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div
-                  onClick={() => sigInputRef.current?.click()}
-                  className="h-12 w-28 bg-white border border-red-300 rounded-xs flex items-center justify-center p-1 cursor-pointer hover:border-red-500 transition-colors shadow-2xs"
-                  title="Click to upload Seal & Signature image"
-                >
-                  <img
-                    src={signatureImage || getMainettiSealSignature()}
-                    alt="Seal & Sign"
-                    className="max-h-full max-w-full object-contain"
-                  />
+            <div className="p-2 bg-red-50/40 border border-red-300 rounded-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    onClick={() => sigInputRef.current?.click()}
+                    className="h-12 w-28 bg-white border border-red-300 rounded-xs flex items-center justify-center p-1 cursor-pointer hover:border-red-500 transition-colors shadow-2xs"
+                    title="Click to upload Seal & Signature image"
+                  >
+                    <img
+                      src={signatureImage || getMainettiSealSignature()}
+                      alt="Seal & Sign"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] font-bold text-slate-800 block">
+                      Seal & Signature (Red Box)
+                    </span>
+                    <span className="text-[9.5px] text-emerald-700 font-medium">
+                      {signatureImage ? '✓ Seal & Sign Applied' : 'Default Stamp Active'}
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-[10.5px] font-bold text-slate-800 block">
-                    Seal & Signature (Red Box)
-                  </span>
-                  <span className="text-[9.5px] text-emerald-700 font-medium">
-                    {signatureImage ? '✓ Seal & Sign Applied' : 'Default Stamp Active'}
-                  </span>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => sigInputRef.current?.click()}
+                    className="px-2 py-1 text-[10.5px] font-bold bg-[#b91c1c] hover:bg-red-800 text-white rounded-xs flex items-center gap-1 cursor-pointer shadow-2xs transition-colors"
+                    title="Upload your Seal & Signature file"
+                  >
+                    <Upload className="w-3 h-3 text-white" />
+                    <span>Upload Sign</span>
+                  </button>
+                  <input
+                    ref={sigInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSignatureUpload}
+                    className="hidden"
+                  />
+                  {signatureImage && (
+                    <button
+                      type="button"
+                      onClick={handleResetSignature}
+                      className="text-[10px] text-slate-500 hover:text-red-700 hover:underline cursor-pointer px-1"
+                      title="Remove custom signature and revert to default"
+                    >
+                      Reset
+                    </button>
+                  )}
                 </div>
               </div>
 
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => sigInputRef.current?.click()}
-                  className="px-2 py-1 text-[10.5px] font-bold bg-[#b91c1c] hover:bg-red-800 text-white rounded-xs flex items-center gap-1 cursor-pointer shadow-2xs transition-colors"
-                  title="Upload your Seal & Signature file"
-                >
-                  <Upload className="w-3 h-3 text-white" />
-                  <span>Upload Sign</span>
-                </button>
+              <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-700 cursor-pointer pt-1 border-t border-red-200/70">
                 <input
-                  ref={sigInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleSignatureUpload}
-                  className="hidden"
+                  type="checkbox"
+                  checked={showSignatureOnChallan}
+                  onChange={(e) => setShowSignatureOnChallan(e.target.checked)}
+                  className="rounded-2xs accent-[#b91c1c]"
                 />
-                {signatureImage && (
-                  <button
-                    type="button"
-                    onClick={handleResetSignature}
-                    className="text-[10px] text-slate-500 hover:text-red-700 hover:underline cursor-pointer px-1"
-                    title="Remove custom signature and revert to default"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
+                <span>Print Seal &amp; Signature above Authorised Signature line</span>
+              </label>
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -1379,6 +1415,58 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
                       />
                     </div>
                   </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    <div>
+                      <label className="text-[8px] text-slate-500 font-medium block">Width</label>
+                      <input
+                        type="text"
+                        value={item.width === '-' ? '' : item.width}
+                        onChange={(e) => handleUpdateItem(idx, 'width', e.target.value === '' ? '-' : e.target.value)}
+                        placeholder="0"
+                        className="w-full text-[10px] bg-white border border-slate-200 rounded-xs px-1 py-0.5 text-slate-800 font-mono text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[8px] text-slate-500 font-medium block">Length</label>
+                      <input
+                        type="text"
+                        value={item.length === '-' ? '' : item.length}
+                        onChange={(e) => handleUpdateItem(idx, 'length', e.target.value === '' ? '-' : e.target.value)}
+                        placeholder="0"
+                        className="w-full text-[10px] bg-white border border-slate-200 rounded-xs px-1 py-0.5 text-slate-800 font-mono text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[8px] text-slate-500 font-medium block">Gusset</label>
+                      <input
+                        type="text"
+                        value={item.gusset === '-' ? '' : item.gusset}
+                        onChange={(e) => handleUpdateItem(idx, 'gusset', e.target.value === '' ? '-' : e.target.value)}
+                        placeholder="0"
+                        className="w-full text-[10px] bg-white border border-slate-200 rounded-xs px-1 py-0.5 text-slate-800 font-mono text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[8px] text-slate-500 font-medium block">Flap</label>
+                      <input
+                        type="text"
+                        value={item.flap === '-' ? '' : item.flap}
+                        onChange={(e) => handleUpdateItem(idx, 'flap', e.target.value === '' ? '-' : e.target.value)}
+                        placeholder="0"
+                        className="w-full text-[10px] bg-white border border-slate-200 rounded-xs px-1 py-0.5 text-slate-800 font-mono text-center"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[8px] text-slate-500 font-medium block">Balance</label>
+                      <input
+                        type="text"
+                        value={item.balanceQty === '-' ? '' : item.balanceQty}
+                        onChange={(e) => handleUpdateItem(idx, 'balanceQty', e.target.value === '' ? '-' : e.target.value)}
+                        placeholder="-"
+                        className="w-full text-[10px] bg-white border border-slate-200 rounded-xs px-1 py-0.5 text-slate-800 font-mono text-right"
+                      />
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1397,18 +1485,18 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
           {/* Printable Container */}
           <div className="w-full overflow-x-auto bg-slate-300 p-2 sm:p-4 rounded-sm shadow-inner flex justify-center">
             {docType === 'gate_pass' ? (
-              /* DELIVERY CHALLAN / GATE PASS A4 SHEET */
+              /* DELIVERY CHALLAN / GATE PASS A4 SHEET (Exact Format Match) */
               <div
                 ref={printRef}
                 id="printable-challan-sheet"
-                className="bg-white text-black w-[210mm] min-h-[297mm] p-[10mm] shadow-xl border border-slate-300 flex flex-col justify-between text-[11px] font-sans leading-tight select-text"
+                className="bg-white text-black w-[210mm] min-h-[297mm] px-[10mm] py-[11mm] shadow-xl border border-slate-300 flex flex-col justify-between text-[10px] leading-tight select-text"
                 style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
               >
-                {/* 1. Header Section */}
-                <div className="space-y-2">
-                  <div className="flex justify-between items-start">
+                <div>
+                  {/* 1. Top Header Section */}
+                  <div className="flex justify-between items-start gap-6">
                     {/* Left: Mainetti Logo & Company Address */}
-                    <div className="w-[55%]">
+                    <div className="w-[52%]">
                       <div
                         onClick={() => logoInputRef.current?.click()}
                         className="inline-block cursor-pointer group"
@@ -1418,13 +1506,13 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
                           <img
                             src={companyLogoUrl}
                             alt="MAINETTI"
-                            className="h-12 w-auto object-contain group-hover:opacity-90 transition-opacity"
+                            className="h-11 w-auto object-contain group-hover:opacity-90 transition-opacity"
                           />
                         )}
                       </div>
 
-                      <div className="mt-2 text-[9px] text-black font-semibold uppercase leading-snug space-y-0.5">
-                        <div className="font-bold">MAINETTI PACKAGING BANGLADESH PVT LTD</div>
+                      <div className="mt-2.5 text-[8.5px] text-black font-normal uppercase leading-[1.48] tracking-[0.01em]">
+                        <div>MAINETTI PACKAGING BANGLADESH PVT LTD</div>
                         <div>VATARKHOLA, NAOGAON BAZAR-1800 DHAMRAI, DHAKA-1350</div>
                         <div>BANGLADESH</div>
                         <div>+8802-8419621</div>
@@ -1433,254 +1521,391 @@ export const DocumentsView: React.FC<DocumentsViewProps> = ({ data }) => {
                       </div>
                     </div>
 
-                    {/* Right: Challan Header Details Table */}
-                    <div className="w-[43%]">
-                      <div className="text-right font-bold text-sm text-black uppercase tracking-tight mb-1.5">
+                    {/* Right: Document Title & Right-Underlined Metadata Rows */}
+                    <div className="w-[45%]">
+                      <div className="text-right font-bold text-[13.5px] text-black uppercase tracking-tight mb-4">
                         DELIVERY CHALLAN/GATE PASS
                       </div>
 
-                      <div className="border-t border-black text-[9.5px]">
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">DELIVERY DATE</span>
-                          <span className="font-semibold">{deliveryDate}</span>
-                        </div>
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">PI-NUMBER</span>
-                          <span className="font-semibold font-mono text-[9px] text-right break-words max-w-[155px] leading-tight block">
-                            {combinedPiNumberString}
-                          </span>
-                        </div>
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">CHALLAN NUMBER</span>
-                          <span className="font-bold font-mono">{challanNumber}</span>
-                        </div>
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">RETAILER</span>
-                          <span className="font-bold">{retailer}</span>
-                        </div>
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">PRODUCTS</span>
-                          <span className="font-bold">{productCategory}</span>
-                        </div>
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">NO OF DELIVERY</span>
-                          <span className="font-semibold">{noOfDelivery}</span>
-                        </div>
-                        <div className="flex justify-between py-0.5 border-b border-black">
-                          <span className="font-bold uppercase">DELIVERY VAN NO</span>
-                          <span className="font-semibold font-mono">{deliveryVanNo || '—'}</span>
-                        </div>
-                      </div>
+                      <table className="w-full border-collapse text-[8.5px] text-black">
+                        <tbody>
+                          <tr>
+                            <td className="w-[44%] text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              DELIVERY DATE
+                            </td>
+                            <td className="w-[56%] text-right py-[2px] pl-2 border-b border-black font-normal align-bottom">
+                              {deliveryDate}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              PI-NUMBER
+                            </td>
+                            <td className="text-right py-[2px] pl-2 border-b border-black font-normal break-words leading-tight align-bottom">
+                              {combinedPiNumberString}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              CHALLAN NUMBER
+                            </td>
+                            <td className="text-right py-[2px] pl-2 border-b border-black font-normal align-bottom">
+                              {challanNumber}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              RETAILER
+                            </td>
+                            <td className="text-right py-[2px] pl-2 border-b border-black font-normal align-bottom">
+                              {retailer}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              PRODUCTS
+                            </td>
+                            <td className="text-right py-[2px] pl-2 border-b border-black font-normal align-bottom">
+                              {productCategory}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              NO OF DELIVERY
+                            </td>
+                            <td className="text-right py-[2px] pl-2 border-b border-black font-normal align-bottom">
+                              {noOfDelivery}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="text-left uppercase py-[2px] pr-2 font-normal align-bottom">
+                              DELIVERY VAN NO
+                            </td>
+                            <td className="text-right py-[2px] pl-2 border-b border-black font-normal align-bottom">
+                              {deliveryVanNo || '\u00A0'}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
 
                   {/* 2. Address Boxes (Invoice To & Deliver To) */}
-                  <div className="grid grid-cols-2 border border-black text-[9.5px]">
+                  <div className="mt-2.5 grid grid-cols-2 border border-black text-[8.5px] text-black">
                     {/* Invoice To */}
-                    <div className="border-r border-black flex flex-col min-h-[60px]">
-                      <div className="font-bold uppercase px-1.5 py-1 border-b border-black">
-                        INVOICE TO (COMPANY NAME & ADDRESS)
+                    <div className="border-r border-black flex flex-col">
+                      <div className="font-bold uppercase px-1.5 py-[3px] border-b border-black">
+                        INVOICE TO (COMPANY NAME &amp; ADDRESS)
                       </div>
-                      <div className="p-1.5 flex-1 flex flex-col justify-between">
-                        <div className="font-bold uppercase text-[9px]">{invoiceToCompany}</div>
-                        <div className="text-[8.5px] uppercase text-slate-800 leading-tight mt-0.5">
-                          {invoiceToAddress}
-                        </div>
+                      <div className="px-1.5 py-1 min-h-[58px] text-[8.5px] uppercase leading-[1.35] font-normal">
+                        <div>{invoiceToCompany}</div>
+                        <div>{invoiceToAddress}</div>
                       </div>
                     </div>
 
                     {/* Deliver To */}
-                    <div className="flex flex-col min-h-[60px]">
-                      <div className="font-bold uppercase px-1.5 py-1 border-b border-black">
-                        DELIVER TO (COMPANY NAME & ADDRESS)
+                    <div className="flex flex-col">
+                      <div className="font-bold uppercase px-1.5 py-[3px] border-b border-black">
+                        DELIVER TO (COMPANY NAME &amp; ADDRESS)
                       </div>
-                      <div className="p-1.5 flex-1 flex flex-col justify-between">
-                        <div className="font-bold uppercase text-[9px]">{deliverToCompany}</div>
-                        <div className="text-[8.5px] uppercase text-slate-800 leading-tight mt-0.5">
-                          {deliverToAddress}
-                        </div>
+                      <div className="px-1.5 py-1 min-h-[58px] text-[8.5px] uppercase leading-[1.35] font-bold">
+                        <div>{deliverToCompany}</div>
+                        <div>{deliverToAddress}</div>
                       </div>
                     </div>
                   </div>
 
-                  {/* 3. Line Items Table */}
-                  <table className="w-full border-collapse border border-black text-[8.5px]">
+                  {/* 3. Exact 11-Column Line Items Table */}
+                  <table className="w-full border-collapse text-[8px] text-black mt-1 table-fixed">
+                    <colgroup>
+                      <col style={{ width: '4.5%' }} />
+                      <col style={{ width: '19.5%' }} />
+                      <col style={{ width: '18.5%' }} />
+                      <col style={{ width: '5.5%' }} />
+                      <col style={{ width: '5.5%' }} />
+                      <col style={{ width: '5.5%' }} />
+                      <col style={{ width: '5.0%' }} />
+                      <col style={{ width: '9.0%' }} />
+                      <col style={{ width: '9.0%' }} />
+                      <col style={{ width: '7.5%' }} />
+                      <col style={{ width: '10.5%' }} />
+                    </colgroup>
                     <thead>
-                      <tr className="text-black font-bold uppercase text-center">
+                      <tr className="h-[20px]">
+                        <th colSpan={3} className="border-0 bg-white p-0" />
                         <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '32px' }}
-                          className="border border-black p-0.5 w-6"
-                          rowSpan={2}
+                          colSpan={3}
+                          className="border border-black bg-white text-black font-bold uppercase text-center text-[8px] px-0.5 py-0.5 align-middle"
                         >
-                          <div className="flex items-center justify-center h-full">SL NO</div>
+                          MEASUREMENT
                         </th>
                         <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '32px' }}
-                          className="border border-black p-0.5 w-44"
-                          rowSpan={2}
+                          colSpan={1}
+                          className="border border-black bg-white text-black font-bold uppercase text-center text-[8px] px-0.5 py-0.5 align-middle"
                         >
-                          <div className="flex items-center justify-center h-full">STYLE NO</div>
+                          MM
                         </th>
-                        <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '32px' }}
-                          className="border border-black p-0.5 w-28"
-                          rowSpan={2}
-                        >
-                          <div className="flex items-center justify-center h-full">MODEL/PRODUCT</div>
-                        </th>
-                        <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '16px' }}
-                          className="border border-black py-0.5"
-                          colSpan={4}
-                        >
-                          MEASUREMENT <span className="text-[7.5px] font-normal">(MM)</span>
-                        </th>
-                        <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '32px' }}
-                          className="border border-black p-0.5 w-16"
-                          rowSpan={2}
-                        >
-                          <div className="flex items-center justify-center h-full">ORDER QTY</div>
-                        </th>
-                        <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '32px' }}
-                          className="border border-black p-0.5 w-16"
-                          rowSpan={2}
-                        >
-                          <div className="flex items-center justify-center h-full">DELIVERY QTY</div>
-                        </th>
-                        <th
-                          style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '32px' }}
-                          className="border border-black p-0.5 w-12"
-                          rowSpan={2}
-                        >
-                          <div className="flex items-center justify-center h-full">PKT/BOX</div>
-                        </th>
+                        <th colSpan={4} className="border-0 bg-white p-0" />
                       </tr>
-                      <tr className="text-black font-bold text-center text-[7.5px]">
-                        <th style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '16px' }} className="border border-black p-0.5 w-8">WIDTH</th>
-                        <th style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '16px' }} className="border border-black p-0.5 w-8">LENGTH</th>
-                        <th style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '16px' }} className="border border-black p-0.5 w-8">GUSSET</th>
-                        <th style={{ backgroundColor: '#fcd9be', verticalAlign: 'middle', height: '16px' }} className="border border-black p-0.5 w-8">FLAP</th>
+                      <tr className="h-[24px] text-black font-bold uppercase text-center text-[7.5px]">
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          SL NO
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          STYLE NO
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          MODEL/PRODUCT
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          WIDTH
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          LENGTH
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          GUSSET
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          FLAP
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          ORDER QTY
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle leading-[1.1]"
+                        >
+                          DELIVERY QTY
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          PKT/BOX
+                        </th>
+                        <th
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black px-0.5 py-0.5 align-middle"
+                        >
+                          BALANCE QTY
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {/* Active line items */}
-                      {items.map((item, idx) => (
-                        <tr key={item.id} className="border-b border-black text-center h-[18px]">
-                          <td className="border border-black font-bold">{item.slNo}</td>
-                          <td className="border border-black text-left px-1 font-semibold text-[8px] break-words leading-tight max-w-[170px]">
-                            {item.styleNo}
-                          </td>
-                          <td className="border border-black text-left px-1 font-mono text-[8px] break-words leading-tight max-w-[110px]">
-                            {item.modelProduct}
-                          </td>
-                          <td className="border border-black font-mono">{item.width}</td>
-                          <td className="border border-black font-mono">{item.length}</td>
-                          <td className="border border-black font-mono">{item.gusset}</td>
-                          <td className="border border-black font-mono">{item.flap}</td>
-                          <td className="border border-black text-right px-1 font-mono">
-                            {Number(item.orderQty).toLocaleString()}
-                          </td>
-                          <td className="border border-black text-right px-1 font-mono font-bold">
-                            {Number(item.deliveryQty).toLocaleString()}
-                          </td>
-                          <td className="border border-black font-mono p-0 bg-amber-50/20 hover:bg-amber-100/50 transition-colors">
-                            <div className="w-full h-full flex items-center justify-center">
-                              <span className="hidden print:inline-block font-mono text-[8.5px] text-black font-bold">
-                                {item.pktBox === '-' || !item.pktBox ? '-' : item.pktBox}
-                              </span>
-                              <input
-                                type="text"
-                                value={item.pktBox === '-' ? '' : item.pktBox}
-                                onChange={(e) => handleUpdateItem(idx, 'pktBox', e.target.value)}
-                                placeholder="-"
-                                className="print:hidden w-full h-full text-center bg-transparent border-0 outline-none p-0 font-mono text-[8.5px] text-black font-bold focus:bg-white focus:ring-1 focus:ring-blue-600 focus:outline-none cursor-pointer"
-                                title="Click to directly edit Packet / Box for this line"
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                      {items.map((item, idx) => {
+                        const isVeryLastRow = paddedEmptyRowsCount === 0 && idx === items.length - 1;
+                        return (
+                          <tr
+                            key={item.id}
+                            className={`h-[24px] text-black ${
+                              isVeryLastRow
+                                ? 'border-b border-black'
+                                : 'border-b border-dashed border-black'
+                            }`}
+                          >
+                            <td className="border-x border-black text-center font-normal">
+                              {item.slNo}
+                            </td>
+                            <td className="border-x border-black text-center px-1 font-bold text-[7.5px] break-words leading-tight">
+                              {item.styleNo}
+                            </td>
+                            <td className="border-x border-black text-center px-1 font-bold text-[7.5px] break-words leading-tight">
+                              {item.modelProduct}
+                            </td>
+                            <td className="border-x border-black text-center font-bold px-0.5">
+                              {item.width}
+                            </td>
+                            <td className="border-x border-black text-center font-bold px-0.5">
+                              {item.length}
+                            </td>
+                            <td className="border-x border-black text-center font-bold px-0.5">
+                              {item.gusset}
+                            </td>
+                            <td className="border-x border-black text-center font-bold px-0.5">
+                              {item.flap}
+                            </td>
+                            <td className="border-x border-black text-right px-1.5 font-bold">
+                              {formatChallanQty(item.orderQty)}
+                            </td>
+                            <td className="border-x border-black text-right px-1.5 font-bold">
+                              {formatChallanQty(item.deliveryQty)}
+                            </td>
+                            <td className="border-x border-black p-0 hover:bg-amber-50/40 transition-colors">
+                              <div className="w-full h-full flex items-center justify-end">
+                                <span className="hidden print:inline-block w-full text-right px-1.5 text-[8px] text-black font-bold">
+                                  {item.pktBox === '-' || item.pktBox === '' ? '' : item.pktBox}
+                                </span>
+                                <input
+                                  type="text"
+                                  value={item.pktBox === '-' ? '' : item.pktBox}
+                                  onChange={(e) => handleUpdateItem(idx, 'pktBox', e.target.value)}
+                                  placeholder=""
+                                  aria-label={`Row ${item.slNo} PKT/BOX`}
+                                  className="print:hidden w-full h-full text-right bg-transparent border-0 outline-none px-1.5 text-[8px] text-black font-bold focus:bg-amber-50 focus:ring-1 focus:ring-blue-600 cursor-pointer"
+                                  title="Click to directly edit Packet / Box for this line"
+                                />
+                              </div>
+                            </td>
+                            <td className="border-x border-black text-right px-1.5 font-bold">
+                              {formatChallanQty(item.balanceQty)}
+                            </td>
+                          </tr>
+                        );
+                      })}
 
-                      {/* Empty padding rows to match real paper 18-row format */}
-                      {Array.from({ length: paddedEmptyRowsCount }).map((_, i) => (
-                        <tr
-                          key={`empty-${i}`}
-                          className="border-b border-black text-center h-[18px]"
-                        >
-                          <td className="border border-black font-bold text-slate-400">
-                            {items.length + i + 1}
-                          </td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                          <td className="border border-black">&nbsp;</td>
-                        </tr>
-                      ))}
+                      {/* Empty padding rows to match exact 18-row paper format */}
+                      {Array.from({ length: paddedEmptyRowsCount }).map((_, i) => {
+                        const isLastPadded = i === paddedEmptyRowsCount - 1;
+                        return (
+                          <tr
+                            key={`empty-${i}`}
+                            className={`h-[24px] text-black ${
+                              isLastPadded
+                                ? 'border-b border-black'
+                                : 'border-b border-dashed border-black'
+                            }`}
+                          >
+                            <td className="border-x border-black text-center font-normal">
+                              {items.length + i + 1}
+                            </td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black text-right px-1.5 font-bold">-</td>
+                            <td className="border-x border-black text-right px-1.5 font-bold">-</td>
+                            <td className="border-x border-black">&nbsp;</td>
+                            <td className="border-x border-black text-right px-1.5 font-bold">-</td>
+                          </tr>
+                        );
+                      })}
 
                       {/* TOTAL ROW */}
-                      <tr className="bg-[#fcd9be] font-bold text-black border-t-2 border-black text-center h-[20px]">
-                        <td colSpan={6} className="border border-black text-center uppercase tracking-widest font-black text-[9px]">
+                      <tr className="h-[22px] font-bold text-black">
+                        <td
+                          colSpan={7}
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black text-center uppercase text-[8px]"
+                        >
                           TOTAL
                         </td>
-                        <td className="border border-black text-right px-1 font-mono font-black text-[9px]">
-                          {totalOrderQty.toLocaleString()}
+                        <td
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black text-right px-1.5 text-[8px]"
+                        >
+                          {totalOrderQty > 0 ? totalOrderQty.toLocaleString() : '-'}
                         </td>
-                        <td className="border border-black text-right px-1 font-mono font-black text-[9px]">
-                          {totalDeliveryQty.toLocaleString()}
+                        <td
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black text-right px-1.5 text-[8px]"
+                        >
+                          {totalDeliveryQty > 0 ? totalDeliveryQty.toLocaleString() : '-'}
                         </td>
-                        <td className="border border-black font-mono font-black text-[9px] p-0 bg-amber-200/50 hover:bg-amber-200 transition-colors">
-                          <div className="w-full h-full flex items-center justify-center">
-                            <span className="hidden print:inline-block font-mono font-black text-[9px] text-black">
-                              {customTotalPackets !== '' ? customTotalPackets : (totalPktBoxes > 0 ? totalPktBoxes : '69')}
+                        <td
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black text-right p-0 text-[8px]"
+                        >
+                          <div className="w-full h-full flex items-center justify-end">
+                            <span className="hidden print:inline-block w-full text-right px-1.5 text-[8px] text-black font-bold">
+                              {customTotalPackets !== ''
+                                ? customTotalPackets
+                                : totalPktBoxes > 0
+                                  ? totalPktBoxes.toLocaleString()
+                                  : '-'}
                             </span>
                             <input
                               type="text"
-                              value={customTotalPackets !== '' ? customTotalPackets : (totalPktBoxes > 0 ? totalPktBoxes : '69')}
+                              value={
+                                customTotalPackets !== ''
+                                  ? customTotalPackets
+                                  : totalPktBoxes > 0
+                                    ? totalPktBoxes.toLocaleString()
+                                    : '-'
+                              }
                               onChange={(e) => setCustomTotalPackets(e.target.value)}
-                              className="print:hidden w-full h-full text-center bg-transparent border-0 outline-none p-0 font-mono font-black text-[9px] text-black focus:bg-white focus:ring-1 focus:ring-blue-600"
+                              aria-label="Total Packets"
+                              className="print:hidden w-full h-full text-right bg-transparent border-0 outline-none px-1.5 text-[8px] text-black font-bold focus:bg-white/70 focus:ring-1 focus:ring-blue-600"
                               title="Total Packets (Auto-calculated from items, click to override)"
                             />
                           </div>
+                        </td>
+                        <td
+                          style={{ backgroundColor: '#f8cbad' }}
+                          className="challan-peach-cell border border-black text-right px-1.5 text-[8px]"
+                        >
+                          {totalBalanceQty > 0 ? totalBalanceQty.toLocaleString() : '-'}
                         </td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
 
-                {/* 4. Footer & Signature Section */}
-                <div className="pt-4">
-                  <div className="flex justify-between items-end gap-4">
-                    {/* Consignee Signature Box (Sign & Company Chop Seal Area) */}
-                    <div className="w-[48%] flex flex-col justify-end">
-                      <div className="h-28 flex flex-col justify-end pb-1 bg-transparent">
-                        <div className="border-t-2 border-black pt-1.5 text-center font-bold text-[9.5px] uppercase text-black">
-                          For consignee ( Sign, Company Chop Seal )
-                        </div>
+                {/* 4 & 5. Notes & Certification Row + Bottom Signature Section */}
+                <div className="pt-6 pb-2">
+                  <div className="mb-2 flex justify-between items-start gap-4 text-[7.5px] font-bold text-black leading-[1.35]">
+                    <div className="w-[57%]">
+                      <div>Please Note: Delivery challan has to sign back (sign &amp; company chop seal)</div>
+                      <div>once goods delivered based on packet qty written on challan</div>
+                    </div>
+                    <div className="w-[41%] text-right">
+                      We certify that the goods stated above have been in good condition
+                    </div>
+                  </div>
+
+                  <div className="flex justify-between items-end gap-8">
+                    {/* Consignee Signature Box */}
+                    <div className="w-[39%] flex flex-col justify-end">
+                      <div className="h-[74px]" />
+                      <div className="border-t border-black pt-1 text-center font-bold text-[8.5px] text-black">
+                        For consignee ( Sign, Company Chop Seal)
                       </div>
                     </div>
 
-                    {/* Authorized Signature Box (Official Mainetti Seal & Pen Signature) */}
-                    <div className="w-[48%] flex flex-col justify-end">
+                    {/* Authorized Signature Box */}
+                    <div className="w-[43%] flex flex-col justify-end">
                       <div
                         onClick={() => sigInputRef.current?.click()}
-                        className="h-32 flex flex-col justify-end p-1.5 bg-transparent relative cursor-pointer group"
+                        className="h-[74px] flex items-end justify-center pb-1 cursor-pointer group"
                         title="Click to Upload or Change Seal & Signature"
                       >
-                        {/* Enlarged Seal & Signature Picture */}
-                        <div className="flex-1 flex items-center justify-center overflow-hidden py-0.5">
+                        {showSignatureOnChallan && (
                           <img
                             src={signatureImage || getMainettiSealSignature()}
                             alt="Mainetti Seal & Signature"
-                            className="h-26 sm:h-28 w-auto max-w-[290px] object-contain transition-transform group-hover:scale-105"
+                            className="max-h-[68px] w-auto max-w-[240px] object-contain transition-transform group-hover:scale-105"
                           />
-                        </div>
+                        )}
+                      </div>
+                      <div className="border-t border-black pt-1 text-center font-bold text-[8.5px] text-black">
+                        Authorised signature (Mainetti Packaging Bangladesh Pvt Ltd)
                       </div>
                     </div>
                   </div>

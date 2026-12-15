@@ -153,7 +153,7 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
     <div className="space-y-3">
       {/* Section Toolbar */}
       <div className="bg-white border border-slate-200 rounded-sm p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5">
+        <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-sm bg-[#0b1b3d] text-white flex items-center justify-center shrink-0">
             <Palette className="w-4 h-4" />
           </div>
@@ -161,9 +161,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
             <h2 className="text-sm font-bold text-slate-900">
               Full-App Color Theme &amp; Typography Studio
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Customize colors, Light/Dark mode, UI &amp; table fonts, text size, and corner style across the entire console.
-            </p>
           </div>
         </div>
 
@@ -201,9 +198,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Color Theme Presets</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Apply a curated theme instantly or switch between Light and Dark mode.
-                </p>
               </div>
 
               {/* Light / Dark Mode Switch */}
@@ -299,9 +293,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
                           <Check className="w-3.5 h-3.5 text-[#0b1b3d] shrink-0" />
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {preset.subtitle} · {preset.mode === 'dark' ? 'Dark' : 'Light'}
-                      </div>
                     </div>
                   </button>
                 );
@@ -314,9 +305,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
             <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Custom Color Palette</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Fine-tune individual color tokens with automatic contrast protection.
-                </p>
               </div>
               {appearance.presetId === 'custom' && (
                 <span className="text-[11px] font-semibold text-[#0b1b3d]">Custom Active</span>
@@ -367,9 +355,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
                         className="flex-1 min-w-0 text-xs px-2 py-1 bg-white border border-slate-300 rounded-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-[#0b1b3d]"
                       />
                     </div>
-                    <div className="text-[11px] text-slate-500 leading-tight">
-                      {field.hint}
-                    </div>
                   </div>
                 );
               })}
@@ -387,9 +372,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
                   <Type className="w-4 h-4 text-[#0b1b3d]" />
                   <span>Font Family &amp; Text Size</span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Select interface typography, numeric table font, and global text scale.
-                </p>
               </div>
             </div>
 
@@ -419,9 +401,6 @@ export const ThemeCustomizerSection: React.FC<ThemeCustomizerSectionProps> = ({
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-900 truncate">
                           {font.label}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {font.category}
                         </div>
                       </div>
                       <span className="text-sm font-bold text-[#0b1b3d] shrink-0">

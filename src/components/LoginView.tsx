@@ -6,7 +6,6 @@ import {
   EyeOff,
   AlertCircle,
   Loader2,
-  Database,
   ShieldCheck,
   TrendingUp,
   FileText,
@@ -16,7 +15,6 @@ import {
 import {
   AuthStatusInfo,
   AuthUser,
-  SqlHealthStatus,
   loginWithCredentialsApi,
   setupInitialAdminApi,
 } from '../utils/sqlApiClient';
@@ -24,7 +22,6 @@ import { getMainettiLogo } from '../assets/mainettiLogoData';
 
 interface LoginViewProps {
   authStatus: AuthStatusInfo | null;
-  sqlHealth: SqlHealthStatus | null;
   onAuthenticated: (result: { token: string; user: AuthUser }) => void;
 }
 
@@ -53,39 +50,11 @@ const MainettiMarkWhite: React.FC<MainettiMarkProps> = ({ logoSrc }) => (
         <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
       </svg>
     )}
-    <span className="mt-1 text-xs font-semibold tracking-[0.42em] text-slate-200 uppercase">
-      MAINETTI
-    </span>
-  </div>
-);
-
-const MainettiMarkDark: React.FC<MainettiMarkProps> = ({ logoSrc }) => (
-  <div className="inline-flex flex-col items-center select-none">
-    {logoSrc ? (
-      <img
-        src={logoSrc}
-        alt="Mainetti"
-        referrerPolicy="no-referrer"
-        className="h-12 w-auto object-contain"
-      />
-    ) : (
-      <svg
-        viewBox="0 0 120 44"
-        className="h-11 w-auto"
-        aria-hidden="true"
-      >
-        <rect x="6" y="21" width="8" height="17" fill="#d81b28" />
-        <rect x="33" y="4" width="8" height="34" fill="#d81b28" />
-        <rect x="57" y="4" width="8" height="34" fill="#d81b28" />
-        <polygon points="71,4 80,4 102,38 93,38" fill="#d81b28" />
-      </svg>
-    )}
   </div>
 );
 
 export const LoginView: React.FC<LoginViewProps> = ({
   authStatus,
-  sqlHealth,
   onAuthenticated,
 }) => {
   const isUninitialized = authStatus !== null && !authStatus.initialized;
@@ -322,9 +291,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           <div className="h-1.5 w-full bg-gradient-to-r from-[#b81420] via-[#d01926] to-[#9b0d17]" />
           <div className="p-6 sm:p-8 space-y-5">
             {/* Card Header */}
-          <div className="flex flex-col items-center text-center space-y-2.5 pb-4 border-b border-red-100">
-            <MainettiMarkDark logoSrc={logoSrc} />
-
+          <div className="flex flex-col items-center text-center pb-4 border-b border-red-100">
             <div className="space-y-1">
               <h2 className="text-2xl font-bold text-[#081b4b] tracking-tight">
                 {authStatus === null ? 'Checking Access...' : 'Welcome Back!'}
@@ -430,29 +397,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </button>
             </form>
           )}
-
-          {/* Organization Footer */}
-          <div className="pt-1 space-y-2.5">
-            <div className="flex items-center gap-3 text-[10px] font-semibold tracking-[0.18em] text-slate-400 uppercase">
-              <span className="h-px flex-1 bg-slate-200" />
-              <span>Organization</span>
-              <span className="h-px flex-1 bg-slate-200" />
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-slate-700 font-medium">
-              <div className="flex items-center gap-1.5">
-                <Database className="w-3.5 h-3.5 text-[#081b4b]" />
-                <span>
-                  {sqlHealth?.connected
-                    ? `SQL Server · ${sqlHealth.database || 'mainetti_tc_db'}`
-                    : 'Local Session Storage'}
-                </span>
-              </div>
-              <span className="font-mono text-[11px] font-semibold text-slate-600">
-                Mainetti TC
-              </span>
-            </div>
-          </div>
           </div>
         </div>
       </main>

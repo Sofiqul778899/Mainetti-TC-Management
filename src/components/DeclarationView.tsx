@@ -472,18 +472,9 @@ export const DeclarationView: React.FC<DeclarationViewProps> = ({
             <FileCheck2 className="w-5 h-5 text-amber-400" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold text-[#0b1b3d] uppercase tracking-wide">
-                Declaration Letter Generator ({dayThreshold === '180' ? '180+ Days' : '90+ Days'} Overdue Orders)
-              </h1>
-              <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-xs border ${
-                dayThreshold === '180'
-                  ? 'bg-red-100 text-red-900 border-red-300'
-                  : 'bg-amber-100 text-amber-900 border-amber-300'
-              }`}>
-                {dayThreshold === '180' ? '180 Days Threshold' : '90 Days Threshold'}
-              </span>
-            </div>
+            <h1 className="text-sm font-bold text-[#0b1b3d] uppercase tracking-wide">
+              Declaration Letter Generator ({dayThreshold === '180' ? '180+ Days' : '90+ Days'} Overdue Orders)
+            </h1>
           </div>
         </div>
 
@@ -698,9 +689,6 @@ export const DeclarationView: React.FC<DeclarationViewProps> = ({
                   <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto opacity-70" />
                   <p className="font-semibold text-slate-700">
                     No Orders Over {dayThreshold === '180' ? '180' : '90'} Days Pending TC
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    All current active orders have received Final TC or are within {dayThreshold === '180' ? '180' : '90'} days.
                   </p>
                 </div>
               ) : (
@@ -942,9 +930,6 @@ export const DeclarationView: React.FC<DeclarationViewProps> = ({
                 Live Official Letterhead Preview (A4 Formatted)
               </span>
             </div>
-            <span className="text-[10px] font-mono text-slate-500">
-              Matches Reference Document 100%
-            </span>
           </div>
 
           {/* Clean White A4 Letter Paper with Exact Typography and Layout */}
