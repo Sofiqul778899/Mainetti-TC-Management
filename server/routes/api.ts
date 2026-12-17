@@ -9,6 +9,14 @@ import {
 } from '../piPersistenceHelper.ts';
 import type { PIData, PIProductItem, FieldChangeRecord } from '../../src/types/tc.ts';
 import {
+  ALLOWED_TABLE_LAYOUT_KEYS,
+  DEFAULT_TABLE_COLUMN_ORDERS,
+  GlobalTableLayouts,
+  TableLayoutKey,
+  normalizeAllTableLayouts,
+  normalizeTableLayout,
+} from '../../src/utils/tableColumnLayouts.ts';
+import {
   getAuthStatus,
   setupInitialAdmin,
   authenticateUser,
@@ -1238,6 +1246,112 @@ router.put('/settings/:key', requireAuth, async (req: Request, res: Response) =>
   } catch (err) {
     console.error('PUT /api/settings/:key error:', err);
     res.status(500).json({ ok: false, error: 'Failed to save setting to SQL Server' });
+  }
+});
+
+const TABLE_LAYOUTS_SETTING_KEY = 'table_column_layouts';
+let memoryTableLayouts: GlobalTableLayouts = {};
+
+async function readGlobalTableLayouts(pool: sql.ConnectionPool | null): Promise<GlobalTableLayouts> {
+  if (!pool) {
+    return normalizeAllTableLayouts(memoryTableLayouts);
+  }
+  try {
+    const result = await pool
+      .request()
+      .input('key', sql.NVarChar(128), TABLE_LAYOUTS_SETTING_KEY)
+      .query('SELECT setting_value FROM dbo.app_settings WHERE setting_key = @key');
+    const raw = result.recordset[0]?.setting_value;
+    if (raw) {
+      const parsed = normalizeAllTableLayouts(JSON.parse(raw));
+      memoryTableLayouts = parsed;
+      return parsed;
+    }
+    return normalizeAllTableLayouts(memoryTableLayouts);
+  } catch (err) {
+    console.warn('readGlobalTableLayouts SQL read fallback to memory:', err);
+    return normalizeAllTableLayouts(memoryTableLayouts);
+  }
+}
+
+async function writeGlobalTableLayouts(
+  pool: sql.ConnectionPool | null,
+  layouts: GlobalTableLayouts
+): Promise<GlobalTableLayouts> {
+  const normalized = normalizeAllTableLayouts(layouts);
+  memoryTableLayouts = normalized;
+  if (pool) {
+    const val = JSON.stringify(normalized);
+    await pool
+      .request()
+      .input('key', sql.NVarChar(128), TABLE_LAYOUTS_SETTING_KEY)
+      .input('val', sql.NVarChar(sql.MAX), val)
+      .query(`
+        MERGE dbo.app_settings AS target
+        USING (SELECT @key AS setting_key) AS src
+        ON (target.setting_key = src.setting_key)
+        WHEN MATCHED THEN
+          UPDATE SET setting_value = @val, updated_at = SYSUTCDATETIME()
+        WHEN NOT MATCHED THEN
+          INSERT (setting_key, setting_value) VALUES (@key, @val);
+      `);
+  }
+  return normalized;
+}
+
+router.get('/table-layouts', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pool = await getVerifiedSqlPool();
+    const layouts = await readGlobalTableLayouts(pool);
+    res.json({ ok: true, layouts });
+  } catch (err) {
+    console.error('GET /api/table-layouts error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to load table column layouts.' });
+  }
+});
+
+router.put('/table-layouts', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { tableKey, layout, layouts } = req.body || {};
+    const pool = await getVerifiedSqlPool();
+    const current = await readGlobalTableLayouts(pool);
+
+    if (typeof tableKey === 'string') {
+      if (!(ALLOWED_TABLE_LAYOUT_KEYS as readonly string[]).includes(tableKey)) {
+        res.status(400).json({ ok: false, error: 'Invalid table key.' });
+        return;
+      }
+      const key = tableKey as TableLayoutKey;
+      const nextLayouts: GlobalTableLayouts = {
+        ...current,
+        [key]: normalizeTableLayout(layout, DEFAULT_TABLE_COLUMN_ORDERS[key]),
+      };
+      const saved = await writeGlobalTableLayouts(pool, nextLayouts);
+      res.json({ ok: true, layouts: saved });
+      return;
+    }
+
+    if (layouts && typeof layouts === 'object') {
+      const saved = await writeGlobalTableLayouts(pool, normalizeAllTableLayouts(layouts));
+      res.json({ ok: true, layouts: saved });
+      return;
+    }
+
+    res.status(400).json({ ok: false, error: 'Provide either tableKey + layout or layouts object.' });
+  } catch (err) {
+    console.error('PUT /api/table-layouts error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to save table column layouts.' });
+  }
+});
+
+router.delete('/table-layouts', requireAuth, requireAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pool = await getVerifiedSqlPool();
+    const saved = await writeGlobalTableLayouts(pool, {});
+    res.json({ ok: true, layouts: saved });
+  } catch (err) {
+    console.error('DELETE /api/table-layouts error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to reset table column layouts.' });
   }
 });
 

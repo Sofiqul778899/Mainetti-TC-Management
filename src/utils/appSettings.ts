@@ -192,6 +192,11 @@ export function resolveInitialTab(
 }
 
 export const TABLE_COLUMN_STORAGE_KEYS = [
+  'mainetti_global_table_layouts_v1',
+  'tc_master_column_order_v2',
+  'commercial_followup_column_order_v1',
+  'cs_followup_column_order_v1',
+  'tc_leadtime_column_order_v1',
   'mainetti_tc_master_columns_v1',
   'mainetti_cs_followup_columns_v1',
   'mainetti_commercial_followup_columns_v1',

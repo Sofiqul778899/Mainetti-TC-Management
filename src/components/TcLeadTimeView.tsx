@@ -34,6 +34,15 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { ColumnReorderModal, ColumnDef } from './ColumnReorderModal';
+import {
+  DEFAULT_TABLE_COLUMN_ORDERS,
+  TableColumnLayout,
+  getVisibleColumnIds,
+  normalizeTableLayout,
+  reorderColumnIds,
+  showAllColumnsLayout,
+  toggleColumnVisibility,
+} from '../utils/tableColumnLayouts';
 
 interface TcLeadTimeViewProps {
   data: PIData[];
@@ -45,6 +54,10 @@ interface TcLeadTimeViewProps {
   onSelectPI: (pi: PIData) => void;
   selectedPiId?: string;
   onSaveToGoogleSheets?: () => void;
+  isAdmin?: boolean;
+  tableLayout?: TableColumnLayout;
+  onUpdateTableLayout?: (next: TableColumnLayout) => void;
+  onResetTableLayout?: () => void;
 }
 
 type SortField =
@@ -131,7 +144,9 @@ export const ALL_LEADTIME_COLUMNS: ColumnDef[] = [
   { id: 'tcStatus', label: 'TC Status' },
 ];
 
-const DEFAULT_LEADTIME_COLUMN_ORDER = ALL_LEADTIME_COLUMNS.map((c) => c.id);
+const DEFAULT_LEADTIME_COLUMN_ORDER = [
+  ...DEFAULT_TABLE_COLUMN_ORDERS.tc_leadtime,
+];
 const STORAGE_KEY_LEADTIME_COLUMNS = 'tc_leadtime_column_order_v1';
 
 export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
@@ -144,54 +159,100 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
   onSelectPI,
   selectedPiId,
   onSaveToGoogleSheets,
+  isAdmin = false,
+  tableLayout,
+  onUpdateTableLayout,
+  onResetTableLayout,
 }) => {
   const [leadTimeFilter, setLeadTimeFilter] = useState<
     'all' | 'critical_signals' | 'warning_signals' | 'on_track' | 'completed' | 'in_progress'
   >('all');
 
   const [isColumnModalOpen, setIsColumnModalOpen] = useState<boolean>(false);
-  const [columnOrder, setColumnOrder] = useState<string[]>(() => {
+  const [localLayout, setLocalLayout] = useState<TableColumnLayout>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_LEADTIME_COLUMNS);
       if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter((id) => DEFAULT_LEADTIME_COLUMN_ORDER.includes(id));
-          DEFAULT_LEADTIME_COLUMN_ORDER.forEach((id) => {
-            if (!valid.includes(id)) valid.push(id);
-          });
-          return valid;
-        }
+        return normalizeTableLayout(JSON.parse(saved), DEFAULT_LEADTIME_COLUMN_ORDER);
       }
-    } catch (e) {}
-    return DEFAULT_LEADTIME_COLUMN_ORDER;
+    } catch {
+      // ignore
+    }
+    return { order: [...DEFAULT_LEADTIME_COLUMN_ORDER], hidden: [] };
   });
+
+  const activeLayout = useMemo(
+    () =>
+      tableLayout
+        ? normalizeTableLayout(tableLayout, DEFAULT_LEADTIME_COLUMN_ORDER)
+        : normalizeTableLayout(localLayout, DEFAULT_LEADTIME_COLUMN_ORDER),
+    [tableLayout, localLayout]
+  );
+
+  const columnOrder = activeLayout.order;
+  const hiddenColumns = activeLayout.hidden;
+  const visibleColumns = useMemo(
+    () => getVisibleColumnIds(activeLayout, DEFAULT_LEADTIME_COLUMN_ORDER),
+    [activeLayout]
+  );
 
   const [draggedColId, setDraggedColId] = useState<string | null>(null);
   const [dropTargetColId, setDropTargetColId] = useState<string | null>(null);
 
+  const applyLayoutUpdate = (nextLayout: TableColumnLayout) => {
+    if (!isAdmin) return;
+    if (onUpdateTableLayout) {
+      onUpdateTableLayout(nextLayout);
+    } else {
+      setLocalLayout(nextLayout);
+      try {
+        localStorage.setItem(STORAGE_KEY_LEADTIME_COLUMNS, JSON.stringify(nextLayout));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const handleSetColumnOrder = (newOrder: string[]) => {
-    setColumnOrder(newOrder);
-    try {
-      localStorage.setItem(STORAGE_KEY_LEADTIME_COLUMNS, JSON.stringify(newOrder));
-    } catch (e) {}
+    applyLayoutUpdate(reorderColumnIds(activeLayout, newOrder, DEFAULT_LEADTIME_COLUMN_ORDER));
+  };
+
+  const handleToggleColumnVisibility = (colId: string) => {
+    applyLayoutUpdate(toggleColumnVisibility(activeLayout, colId, DEFAULT_LEADTIME_COLUMN_ORDER));
+  };
+
+  const handleShowAllColumns = () => {
+    applyLayoutUpdate(showAllColumnsLayout(activeLayout, DEFAULT_LEADTIME_COLUMN_ORDER));
   };
 
   const handleResetColumnOrder = () => {
-    setColumnOrder(DEFAULT_LEADTIME_COLUMN_ORDER);
-    try {
-      localStorage.removeItem(STORAGE_KEY_LEADTIME_COLUMNS);
-    } catch (e) {}
+    if (!isAdmin) return;
+    if (onResetTableLayout) {
+      onResetTableLayout();
+    } else {
+      const def = { order: [...DEFAULT_LEADTIME_COLUMN_ORDER], hidden: [] };
+      setLocalLayout(def);
+      try {
+        localStorage.removeItem(STORAGE_KEY_LEADTIME_COLUMNS);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const shiftColumn = (colId: string, direction: 'left' | 'right') => {
-    const idx = columnOrder.indexOf(colId);
-    if (idx === -1) return;
-    const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= columnOrder.length) return;
+    if (!isAdmin) return;
+    const visIdx = visibleColumns.indexOf(colId);
+    if (visIdx === -1) return;
+    const targetVisIdx = direction === 'left' ? visIdx - 1 : visIdx + 1;
+    if (targetVisIdx < 0 || targetVisIdx >= visibleColumns.length) return;
+    const neighborId = visibleColumns[targetVisIdx];
+    const srcIdx = columnOrder.indexOf(colId);
+    const dstIdx = columnOrder.indexOf(neighborId);
+    if (srcIdx === -1 || dstIdx === -1) return;
     const newOrder = [...columnOrder];
-    const [moved] = newOrder.splice(idx, 1);
-    newOrder.splice(targetIdx, 0, moved);
+    const [moved] = newOrder.splice(srcIdx, 1);
+    newOrder.splice(dstIdx, 0, moved);
     handleSetColumnOrder(newOrder);
   };
 
@@ -938,16 +999,18 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
               <span>CSV</span>
             </button>
 
-            {/* Columns Reorder Button */}
-            <button
-              type="button"
-              onClick={() => setIsColumnModalOpen(true)}
-              className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm shadow-2xs transition-colors cursor-pointer"
-              title="Reorder table columns"
-            >
-              <SlidersHorizontal className="w-3 h-3 text-blue-900" />
-              <span>Columns</span>
-            </button>
+            {/* Columns Reorder & Visibility Button (Admin Only) */}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsColumnModalOpen(true)}
+                className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm shadow-2xs transition-colors cursor-pointer"
+                title="Show, hide, or reorder table columns (Admin)"
+              >
+                <SlidersHorizontal className="w-3 h-3 text-blue-900" />
+                <span>Columns</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -956,33 +1019,45 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
           ref={tableContainerRef}
           className="overflow-x-auto overflow-y-auto table-scrollbar relative border-b border-slate-200 h-[calc(100vh-190px)] max-h-[calc(100vh-190px)] min-h-[460px]"
         >
-          <table className="w-full text-left border-collapse min-w-[1440px]">
+          <table
+            className={`w-full text-left border-collapse ${
+              visibleColumns.length <= 6
+                ? 'min-w-[780px]'
+                : visibleColumns.length <= 10
+                ? 'min-w-[1080px]'
+                : 'min-w-[1380px]'
+            }`}
+          >
             <thead className="sticky top-0 z-30 shadow-[0_2px_4px_rgba(0,0,0,0.15)]">
               <tr className="bg-[#0b1b3d] text-white text-[10px] font-bold uppercase tracking-wider select-none h-8">
-                {columnOrder.map((colId, index) => {
+                {visibleColumns.map((colId, index) => {
                   const meta = ALL_LEADTIME_COLUMNS.find((c) => c.id === colId);
                   if (!meta) return null;
-                  const isDragging = draggedColId === colId;
-                  const isDropTarget = dropTargetColId === colId;
+                  const isDragging = isAdmin && draggedColId === colId;
+                  const isDropTarget = isAdmin && dropTargetColId === colId;
 
                   return (
                     <th
                       key={colId}
-                      draggable={true}
+                      draggable={isAdmin}
                       onDragStart={(e) => {
+                        if (!isAdmin) return;
                         e.dataTransfer.setData('text/plain', colId);
                         setDraggedColId(colId);
                       }}
                       onDragOver={(e) => {
+                        if (!isAdmin) return;
                         e.preventDefault();
                         if (draggedColId && draggedColId !== colId) {
                           setDropTargetColId(colId);
                         }
                       }}
                       onDragLeave={() => {
+                        if (!isAdmin) return;
                         if (dropTargetColId === colId) setDropTargetColId(null);
                       }}
                       onDrop={(e) => {
+                        if (!isAdmin) return;
                         e.preventDefault();
                         const srcId = e.dataTransfer.getData('text/plain') || draggedColId;
                         if (srcId && srcId !== colId) {
@@ -998,37 +1073,43 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
                         setDraggedColId(null);
                         setDropTargetColId(null);
                       }}
-                      className={`py-1 px-2.5 cursor-grab active:cursor-grabbing hover:bg-[#132c5e] transition-colors border-r border-[#1a386b] whitespace-nowrap select-none group/col h-8 ${
+                      onDragEnd={() => {
+                        setDraggedColId(null);
+                        setDropTargetColId(null);
+                      }}
+                      className={`py-1 px-2.5 ${isAdmin ? 'cursor-grab active:cursor-grabbing' : ''} hover:bg-[#132c5e] transition-colors border-r border-[#1a386b] whitespace-nowrap select-none group/col h-8 ${
                         isDragging ? 'opacity-30 bg-blue-900' : ''
                       } ${isDropTarget ? 'border-l-4 border-l-amber-400 bg-[#132c5e]' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <div className="opacity-0 group-hover/col:opacity-100 flex items-center transition-opacity shrink-0 mr-1">
-                          <button
-                            type="button"
-                            disabled={index === 0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              shiftColumn(colId, 'left');
-                            }}
-                            className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
-                            title="Move Left (←)"
-                          >
-                            <ChevronLeft className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={index === columnOrder.length - 1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              shiftColumn(colId, 'right');
-                            }}
-                            className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
-                            title="Move Right (→)"
-                          >
-                            <ChevronRight className="w-3 h-3" />
-                          </button>
-                        </div>
+                        {isAdmin && (
+                          <div className="opacity-0 group-hover/col:opacity-100 flex items-center transition-opacity shrink-0 mr-1">
+                            <button
+                              type="button"
+                              disabled={index === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                shiftColumn(colId, 'left');
+                              }}
+                              className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
+                              title="Move Left (←)"
+                            >
+                              <ChevronLeft className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={index === visibleColumns.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                shiftColumn(colId, 'right');
+                              }}
+                              className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
+                              title="Move Right (→)"
+                            >
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
 
                         <span
                           onClick={() => handleSort(colId as SortField)}
@@ -1051,7 +1132,7 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
             <tbody className="divide-y divide-slate-200 text-xs font-mono">
               {filteredAndSortedList.length === 0 ? (
                 <tr>
-                  <td colSpan={columnOrder.length} className="py-12 text-center text-slate-500 bg-white">
+                  <td colSpan={visibleColumns.length} className="py-12 text-center text-slate-500 bg-white">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <Timer className="w-8 h-8 text-slate-400" />
                       <p className="font-semibold text-sm text-slate-700">No matching lead time records found</p>
@@ -1072,7 +1153,7 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
                         pi.signalLevel === 'critical' ? 'bg-red-50/20' : ''
                       }`}
                     >
-                      {columnOrder.map((colId) => renderLeadTimeColumnCell(colId, pi))}
+                      {visibleColumns.map((colId) => renderLeadTimeColumnCell(colId, pi))}
                     </tr>
                   );
                 })
@@ -1082,65 +1163,111 @@ export const TcLeadTimeView: React.FC<TcLeadTimeViewProps> = ({
             {/* Sticky Navy Summary Footer */}
             <tfoot className="sticky bottom-0 z-30 shadow-[0_-2px_4px_rgba(0,0,0,0.2)] select-none">
               <tr className="bg-[#0b1b3d] text-white text-[11px] font-mono font-bold h-8">
-                <td
-                  colSpan={4}
-                  className="py-1.5 px-2.5 border-r border-[#1a386b] whitespace-nowrap sticky bottom-0 left-0 z-40 bg-[#0b1b3d] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.35)] h-8 align-middle"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="uppercase text-[10px] tracking-wider text-blue-200">Averages Summary</span>
-                    <span className="text-white text-[10px]">{filteredAndSortedList.length} PIs</span>
-                  </div>
-                </td>
+                {(() => {
+                  const metricFooterMap: Record<string, React.ReactNode> = {
+                    stage1Days: (
+                      <td key="f-s1" className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
+                        {metrics.avgS1}d
+                      </td>
+                    ),
+                    stage2Days: (
+                      <td key="f-s2" className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
+                        {metrics.avgS2}d
+                      </td>
+                    ),
+                    stage3Days: (
+                      <td key="f-s3" className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
+                        {metrics.avgS3}d
+                      </td>
+                    ),
+                    stage4Days: (
+                      <td key="f-s4" className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
+                        {metrics.avgS4}d
+                      </td>
+                    ),
+                    stage5Days: (
+                      <td key="f-s5" className="py-1.5 px-2 text-center text-emerald-300 border-r border-[#1a386b] h-8 align-middle">
+                        {metrics.avgS5}d
+                      </td>
+                    ),
+                    totalLeadDays: (
+                      <td key="f-total" className="py-1.5 px-3 border-r border-[#1a386b] text-amber-300 font-bold h-8 align-middle whitespace-nowrap">
+                        Avg: {metrics.avgTotal} Days
+                      </td>
+                    ),
+                    signalLevel: (
+                      <td key="f-sig" className="py-1.5 px-2.5 text-red-300 border-r border-[#1a386b] h-8 align-middle whitespace-nowrap">
+                        Overdue: {metrics.criticalCount}
+                      </td>
+                    ),
+                    tcStatus: (
+                      <td key="f-status" className="py-1.5 px-2.5 text-slate-300 text-[10px] font-sans h-8 align-middle whitespace-nowrap">
+                        Done: {metrics.completedCount} / {metrics.totalTracked}
+                      </td>
+                    ),
+                  };
 
-                <td className="py-1.5 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans h-8 align-middle">
-                  Stage Averages:
-                </td>
+                  const nodes: React.ReactNode[] = [];
+                  let usedSummaryLabel = false;
+                  let idx = 0;
 
-                <td className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
-                  {metrics.avgS1}d
-                </td>
-
-                <td className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
-                  {metrics.avgS2}d
-                </td>
-
-                <td className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
-                  {metrics.avgS3}d
-                </td>
-
-                <td className="py-1.5 px-2 text-center text-blue-200 border-r border-[#1a386b] h-8 align-middle">
-                  {metrics.avgS4}d
-                </td>
-
-                <td className="py-1.5 px-2 text-center text-emerald-300 border-r border-[#1a386b] h-8 align-middle">
-                  {metrics.avgS5}d
-                </td>
-
-                <td className="py-1.5 px-3 border-r border-[#1a386b] text-amber-300 font-bold h-8 align-middle">
-                  Avg: {metrics.avgTotal} Days
-                </td>
-
-                <td className="py-1.5 px-2.5 text-red-300 border-r border-[#1a386b] h-8 align-middle">
-                  Overdue: {metrics.criticalCount}
-                </td>
-
-                <td className="py-1.5 px-2.5 text-slate-300 text-[10px] font-sans h-8 align-middle">
-                  Done: {metrics.completedCount} / {metrics.totalTracked}
-                </td>
+                  while (idx < visibleColumns.length) {
+                    const colId = visibleColumns[idx];
+                    if (metricFooterMap[colId]) {
+                      nodes.push(metricFooterMap[colId]);
+                      idx++;
+                    } else {
+                      let span = 0;
+                      while (idx + span < visibleColumns.length && !metricFooterMap[visibleColumns[idx + span]]) {
+                        span++;
+                      }
+                      if (!usedSummaryLabel) {
+                        usedSummaryLabel = true;
+                        nodes.push(
+                          <td
+                            key={`f-grp-${idx}`}
+                            colSpan={span}
+                            className="py-1.5 px-2.5 border-r border-[#1a386b] whitespace-nowrap sticky bottom-0 left-0 z-40 bg-[#0b1b3d] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.35)] h-8 align-middle"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="uppercase text-[10px] tracking-wider text-blue-200">Averages Summary</span>
+                              <span className="text-white text-[10px]">{filteredAndSortedList.length} PIs</span>
+                            </div>
+                          </td>
+                        );
+                      } else {
+                        nodes.push(
+                          <td
+                            key={`f-grp-${idx}`}
+                            colSpan={span}
+                            className="py-1.5 px-2.5 border-r border-[#1a386b] h-8 align-middle"
+                          />
+                        );
+                      }
+                      idx += span;
+                    }
+                  }
+                  return nodes;
+                })()}
               </tr>
             </tfoot>
           </table>
         </div>
 
-        {/* Column Reorder Modal */}
-        <ColumnReorderModal
-          isOpen={isColumnModalOpen}
-          onClose={() => setIsColumnModalOpen(false)}
-          columns={ALL_LEADTIME_COLUMNS}
-          columnOrder={columnOrder}
-          onReorder={handleSetColumnOrder}
-          onReset={handleResetColumnOrder}
-        />
+        {/* Column Reorder & Visibility Modal (Admin Only) */}
+        {isAdmin && (
+          <ColumnReorderModal
+            isOpen={isColumnModalOpen}
+            onClose={() => setIsColumnModalOpen(false)}
+            columns={ALL_LEADTIME_COLUMNS}
+            columnOrder={columnOrder}
+            hiddenColumns={hiddenColumns}
+            onReorder={handleSetColumnOrder}
+            onToggleVisibility={handleToggleColumnVisibility}
+            onShowAll={handleShowAllColumns}
+            onReset={handleResetColumnOrder}
+          />
+        )}
       </div>
 
       {/* 5. CUSTOM SLA CONFIGURATION MODAL */}

@@ -1,5 +1,11 @@
 import type { PIData, UploadedFileInfo } from '../types/tc';
 import type { PurchaseTCBatch, MassBalanceLedgerEntry } from '../components/MassBalancePage';
+import {
+  GlobalTableLayouts,
+  TableColumnLayout,
+  TableLayoutKey,
+  normalizeAllTableLayouts,
+} from './tableColumnLayouts';
 
 // In-memory Bearer token held strictly in JS runtime memory (never stored in localStorage/sessionStorage)
 let inMemoryAuthToken: string | null = null;
@@ -431,6 +437,77 @@ export async function saveAppSettingsToSql(
       method: 'PUT',
       headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ value: settings }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchTableLayoutsFromServer(): Promise<GlobalTableLayouts | null> {
+  try {
+    const res = await fetch('/api/table-layouts', {
+      headers: buildAuthHeaders(),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json.ok || !json.layouts || typeof json.layouts !== 'object') return null;
+    return normalizeAllTableLayouts(json.layouts);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveTableLayoutToServer(
+  tableKey: TableLayoutKey,
+  layout: TableColumnLayout
+): Promise<{ ok: boolean; layouts?: GlobalTableLayouts; error?: string }> {
+  try {
+    const res = await fetch('/api/table-layouts', {
+      method: 'PUT',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ tableKey, layout }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error || 'Failed to save table layout.' };
+    }
+    return {
+      ok: true,
+      layouts: json.layouts ? normalizeAllTableLayouts(json.layouts) : undefined,
+    };
+  } catch {
+    return { ok: false, error: 'Network error while saving table layout.' };
+  }
+}
+
+export async function saveAllTableLayoutsToServer(
+  layouts: GlobalTableLayouts
+): Promise<{ ok: boolean; layouts?: GlobalTableLayouts; error?: string }> {
+  try {
+    const res = await fetch('/api/table-layouts', {
+      method: 'PUT',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ layouts }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error || 'Failed to sync table layouts.' };
+    }
+    return {
+      ok: true,
+      layouts: json.layouts ? normalizeAllTableLayouts(json.layouts) : undefined,
+    };
+  } catch {
+    return { ok: false, error: 'Network error while syncing table layouts.' };
+  }
+}
+
+export async function resetTableLayoutsOnServer(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/table-layouts', {
+      method: 'DELETE',
+      headers: buildAuthHeaders(),
     });
     return res.ok;
   } catch {

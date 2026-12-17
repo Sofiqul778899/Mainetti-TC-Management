@@ -12,7 +12,16 @@ import {
 } from '../types/tc';
 import { BatchUpdateModal } from './BatchUpdateModal';
 import { DeclarationModal } from './DeclarationModal';
-import { ColumnReorderModal, ColumnDef } from './ColumnReorderModal';
+import { ColumnReorderModal } from './ColumnReorderModal';
+import {
+  DEFAULT_TABLE_COLUMN_ORDERS,
+  TableColumnLayout,
+  getVisibleColumnIds,
+  normalizeTableLayout,
+  reorderColumnIds,
+  showAllColumnsLayout,
+  toggleColumnVisibility,
+} from '../utils/tableColumnLayouts';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -39,6 +48,10 @@ interface PendingAttentionTableProps {
   onSaveToGoogleSheets?: () => void;
   onBatchUpdatePIs?: (ids: string[], updates: Partial<PIData>) => void;
   isFullPage?: boolean;
+  isAdmin?: boolean;
+  tableLayout?: TableColumnLayout;
+  onUpdateTableLayout?: (next: TableColumnLayout) => void;
+  onResetTableLayout?: () => void;
 }
 
 type SortField =
@@ -126,7 +139,9 @@ export const ALL_TC_COLUMNS: TcColumnMeta[] = [
   { id: 'tcStatus', label: 'TC Status (Auto)', sortField: 'tcStatus', align: 'left' },
 ];
 
-const DEFAULT_TC_COLUMN_ORDER: TcMasterColumnId[] = ALL_TC_COLUMNS.map((c) => c.id);
+const DEFAULT_TC_COLUMN_ORDER: TcMasterColumnId[] = [
+  ...(DEFAULT_TABLE_COLUMN_ORDERS.tc_master as TcMasterColumnId[]),
+];
 const STORAGE_KEY_TC_COLUMNS = 'tc_master_column_order_v2';
 
 export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
@@ -137,6 +152,10 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
   onSaveToGoogleSheets,
   onBatchUpdatePIs,
   isFullPage = false,
+  isAdmin = false,
+  tableLayout,
+  onUpdateTableLayout,
+  onResetTableLayout,
 }) => {
   const [viewMode, setViewMode] = useState<'all' | 'not_requested' | 'attention' | 'completed'>('all');
   const [sortField, setSortField] = useState<SortField>('orderDate');
@@ -147,57 +166,95 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
   const [isDeclarationModalOpen, setIsDeclarationModalOpen] = useState<boolean>(false);
   const [isColumnModalOpen, setIsColumnModalOpen] = useState<boolean>(false);
 
-  // Column Reorder State
-  const [columnOrder, setColumnOrder] = useState<TcMasterColumnId[]>(() => {
+  // Fallback local column layout when standalone
+  const [localLayout, setLocalLayout] = useState<TableColumnLayout>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_TC_COLUMNS);
       if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter((id) => DEFAULT_TC_COLUMN_ORDER.includes(id as TcMasterColumnId));
-          DEFAULT_TC_COLUMN_ORDER.forEach((id) => {
-            if (!valid.includes(id)) valid.push(id);
-          });
-          return valid as TcMasterColumnId[];
-        }
+        return normalizeTableLayout(JSON.parse(saved), DEFAULT_TC_COLUMN_ORDER);
       }
-    } catch (e) {
-      console.warn('Failed loading column order:', e);
+    } catch {
+      // ignore storage read error
     }
-    return DEFAULT_TC_COLUMN_ORDER;
+    return { order: [...DEFAULT_TC_COLUMN_ORDER], hidden: [] };
   });
+
+  const activeLayout = useMemo(
+    () =>
+      tableLayout
+        ? normalizeTableLayout(tableLayout, DEFAULT_TC_COLUMN_ORDER)
+        : normalizeTableLayout(localLayout, DEFAULT_TC_COLUMN_ORDER),
+    [tableLayout, localLayout]
+  );
+
+  const columnOrder = activeLayout.order as TcMasterColumnId[];
+  const hiddenColumns = activeLayout.hidden;
+  const visibleColumns = useMemo(
+    () => getVisibleColumnIds(activeLayout, DEFAULT_TC_COLUMN_ORDER) as TcMasterColumnId[],
+    [activeLayout]
+  );
 
   const [draggedColId, setDraggedColId] = useState<TcMasterColumnId | null>(null);
   const [dropTargetColId, setDropTargetColId] = useState<TcMasterColumnId | null>(null);
 
   const tableContainerRef = useRef<HTMLDivElement>(null);
 
-  // Sync Column order to LocalStorage
-  const handleSetColumnOrder = (newOrder: string[]) => {
-    const valid = newOrder as TcMasterColumnId[];
-    setColumnOrder(valid);
-    try {
-      localStorage.setItem(STORAGE_KEY_TC_COLUMNS, JSON.stringify(valid));
-    } catch (e) {
-      console.warn('Failed saving column order:', e);
+  const applyLayoutUpdate = (nextLayout: TableColumnLayout) => {
+    if (!isAdmin) return;
+    if (onUpdateTableLayout) {
+      onUpdateTableLayout(nextLayout);
+    } else {
+      setLocalLayout(nextLayout);
+      try {
+        localStorage.setItem(STORAGE_KEY_TC_COLUMNS, JSON.stringify(nextLayout));
+      } catch {
+        // ignore storage error
+      }
     }
   };
 
+  const handleSetColumnOrder = (newOrder: string[]) => {
+    applyLayoutUpdate(reorderColumnIds(activeLayout, newOrder, DEFAULT_TC_COLUMN_ORDER));
+  };
+
+  const handleToggleColumnVisibility = (colId: string) => {
+    applyLayoutUpdate(toggleColumnVisibility(activeLayout, colId, DEFAULT_TC_COLUMN_ORDER));
+  };
+
+  const handleShowAllColumns = () => {
+    applyLayoutUpdate(showAllColumnsLayout(activeLayout, DEFAULT_TC_COLUMN_ORDER));
+  };
+
   const handleResetColumnOrder = () => {
-    setColumnOrder(DEFAULT_TC_COLUMN_ORDER);
-    try {
-      localStorage.removeItem(STORAGE_KEY_TC_COLUMNS);
-    } catch (e) {}
+    if (!isAdmin) return;
+    if (onResetTableLayout) {
+      onResetTableLayout();
+    } else {
+      const def = { order: [...DEFAULT_TC_COLUMN_ORDER], hidden: [] };
+      setLocalLayout(def);
+      try {
+        localStorage.removeItem(STORAGE_KEY_TC_COLUMNS);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const shiftColumn = (colId: TcMasterColumnId, direction: 'left' | 'right') => {
-    const idx = columnOrder.indexOf(colId);
-    if (idx === -1) return;
-    const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= columnOrder.length) return;
+    if (!isAdmin) return;
+    const visIdx = visibleColumns.indexOf(colId);
+    if (visIdx === -1) return;
+    const targetVisIdx = direction === 'left' ? visIdx - 1 : visIdx + 1;
+    if (targetVisIdx < 0 || targetVisIdx >= visibleColumns.length) return;
+
+    const neighborId = visibleColumns[targetVisIdx];
+    const srcOrderIdx = columnOrder.indexOf(colId);
+    const dstOrderIdx = columnOrder.indexOf(neighborId);
+    if (srcOrderIdx === -1 || dstOrderIdx === -1) return;
+
     const newOrder = [...columnOrder];
-    const [moved] = newOrder.splice(idx, 1);
-    newOrder.splice(targetIdx, 0, moved);
+    const [moved] = newOrder.splice(srcOrderIdx, 1);
+    newOrder.splice(dstOrderIdx, 0, moved);
     handleSetColumnOrder(newOrder);
   };
 
@@ -796,16 +853,23 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
             )}
           </button>
 
-          {/* Columns Reorder Modal Button */}
-          <button
-            type="button"
-            onClick={() => setIsColumnModalOpen(true)}
-            className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm shadow-2xs transition-colors cursor-pointer"
-            title="Reorder table columns"
-          >
-            <SlidersHorizontal className="w-3 h-3 text-blue-900" />
-            <span>Columns</span>
-          </button>
+          {/* Admin-Only Columns Configure Modal Button */}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsColumnModalOpen(true)}
+              className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm shadow-2xs transition-colors cursor-pointer"
+              title="Show, hide, or reorder table columns (Admin only)"
+            >
+              <SlidersHorizontal className="w-3 h-3 text-blue-900" />
+              <span>Columns</span>
+              {hiddenColumns.length > 0 && (
+                <span className="font-mono text-[9px] bg-blue-100 text-blue-900 font-bold px-1 rounded-xs">
+                  {visibleColumns.length}/{ALL_TC_COLUMNS.length}
+                </span>
+              )}
+            </button>
+          )}
 
           {onSaveToGoogleSheets && (
             <button
@@ -841,7 +905,15 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
             : 'max-h-[calc(100vh-220px)] min-h-[460px]'
         }`}
       >
-        <table className="w-full text-left border-collapse min-w-[1780px]">
+        <table
+          className={`w-full text-left border-collapse ${
+            visibleColumns.length > 14
+              ? 'min-w-[1620px]'
+              : visibleColumns.length > 8
+              ? 'min-w-[1040px]'
+              : 'min-w-full'
+          }`}
+        >
           <thead className="sticky top-0 z-30 shadow-[0_2px_4px_rgba(0,0,0,0.15)]">
             <tr className="bg-[#0b1b3d] text-white text-[10px] font-bold uppercase tracking-wider select-none">
               {/* 0. CHECKBOX - FROZEN TOP & LEFT */}
@@ -855,31 +927,35 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
                 />
               </th>
 
-              {/* DYNAMIC REORDERABLE COLUMNS */}
-              {columnOrder.map((colId, index) => {
+              {/* DYNAMIC VISIBLE COLUMNS */}
+              {visibleColumns.map((colId, index) => {
                 const meta = ALL_TC_COLUMNS.find((c) => c.id === colId);
                 if (!meta) return null;
-                const isDragging = draggedColId === colId;
-                const isDropTarget = dropTargetColId === colId;
+                const isDragging = isAdmin && draggedColId === colId;
+                const isDropTarget = isAdmin && dropTargetColId === colId;
 
                 return (
                   <th
                     key={colId}
-                    draggable={true}
+                    draggable={isAdmin}
                     onDragStart={(e) => {
+                      if (!isAdmin) return;
                       e.dataTransfer.setData('text/plain', colId);
                       setDraggedColId(colId);
                     }}
                     onDragOver={(e) => {
+                      if (!isAdmin) return;
                       e.preventDefault();
                       if (draggedColId && draggedColId !== colId) {
                         setDropTargetColId(colId);
                       }
                     }}
                     onDragLeave={() => {
+                      if (!isAdmin) return;
                       if (dropTargetColId === colId) setDropTargetColId(null);
                     }}
                     onDrop={(e) => {
+                      if (!isAdmin) return;
                       e.preventDefault();
                       const srcId = (e.dataTransfer.getData('text/plain') || draggedColId) as TcMasterColumnId;
                       if (srcId && srcId !== colId) {
@@ -895,47 +971,62 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
                       setDraggedColId(null);
                       setDropTargetColId(null);
                     }}
-                    className={`py-1.5 px-2.5 cursor-grab active:cursor-grabbing hover:bg-[#132c5e] transition-all border-r border-[#1a386b] whitespace-nowrap sticky top-0 z-30 bg-[#0b1b3d] select-none group/col ${
+                    onDragEnd={() => {
+                      setDraggedColId(null);
+                      setDropTargetColId(null);
+                    }}
+                    className={`py-1.5 px-2.5 hover:bg-[#132c5e] transition-all border-r border-[#1a386b] whitespace-nowrap sticky top-0 z-30 bg-[#0b1b3d] select-none group/col ${
+                      isAdmin ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                    } ${
                       meta.align === 'center' ? 'text-center' : meta.align === 'right' ? 'text-right' : 'text-left'
                     } ${
                       isDragging ? 'opacity-30 bg-blue-900/60' : ''
                     } ${
                       isDropTarget ? 'border-l-4 border-l-amber-400 bg-[#132c5e] ring-1 ring-amber-400' : ''
                     }`}
-                    title={meta.title || `Click to sort by ${meta.label}. Drag header or click arrows to reorder.`}
+                    title={
+                      meta.title ||
+                      (isAdmin
+                        ? `Click to sort by ${meta.label}. Drag header or click arrows to reorder.`
+                        : `Click to sort by ${meta.label}`)
+                    }
                   >
                     <div
                       className={`flex items-center gap-1 ${
                         meta.align === 'center' ? 'justify-center' : meta.align === 'right' ? 'justify-end' : 'justify-start'
                       }`}
                     >
-                      {/* Quick Shift Arrows on Hover */}
-                      <div className="opacity-0 group-hover/col:opacity-100 flex items-center transition-opacity shrink-0 mr-0.5">
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            shiftColumn(colId, 'left');
-                          }}
-                          className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
-                          title="Move Left (←)"
-                        >
-                          <ChevronLeft className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === columnOrder.length - 1}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            shiftColumn(colId, 'right');
-                          }}
-                          className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
-                          title="Move Right (→)"
-                        >
-                          <ChevronRight className="w-3 h-3" />
-                        </button>
-                      </div>
+                      {/* Admin-Only Quick Shift Arrows on Hover */}
+                      {isAdmin && (
+                        <div className="opacity-0 group-hover/col:opacity-100 flex items-center transition-opacity shrink-0 mr-0.5">
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              shiftColumn(colId, 'left');
+                            }}
+                            aria-label={`Move ${meta.label} left`}
+                            className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
+                            title="Move Left"
+                          >
+                            <ChevronLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === visibleColumns.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              shiftColumn(colId, 'right');
+                            }}
+                            aria-label={`Move ${meta.label} right`}
+                            className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
+                            title="Move Right"
+                          >
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
 
                       <span
                         onClick={() => handleSort(meta.sortField)}
@@ -956,7 +1047,7 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
           <tbody className="divide-y divide-slate-200 text-xs">
             {filteredData.length === 0 ? (
               <tr>
-                <td colSpan={columnOrder.length + 1} className="py-8 text-center text-slate-500 bg-slate-50/50">
+                <td colSpan={visibleColumns.length + 1} className="py-8 text-center text-slate-500 bg-slate-50/50">
                   <div className="flex flex-col items-center justify-center gap-1">
                     <CheckCircle2 className="w-6 h-6 text-slate-400" />
                     <span className="font-semibold text-slate-700">No PIs match the selected view criteria</span>
@@ -1015,8 +1106,8 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
                       />
                     </td>
 
-                    {/* DYNAMIC REORDERED ROW CELLS */}
-                    {columnOrder.map((colId) => renderColumnCell(colId, pi, idx))}
+                    {/* DYNAMIC VISIBLE ROW CELLS */}
+                    {visibleColumns.map((colId) => renderColumnCell(colId, pi, idx))}
                   </tr>
                 );
               })
@@ -1062,44 +1153,81 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
                 ? `${(totals.confirmDaysSum / totals.confirmDaysCount).toFixed(1)}d Avg`
                 : '-';
 
+            const metricCols = new Set<TcMasterColumnId>([
+              'orderQuantity',
+              'deliveryQuantity',
+              'balanceQuantity',
+              'draftConfirmDays',
+              'tcStatus',
+            ]);
+            const firstMetricIndex = visibleColumns.findIndex((c) => metricCols.has(c));
+            const leadingSpan =
+              1 + (firstMetricIndex === -1 ? visibleColumns.length : firstMetricIndex);
+            const remainingCols =
+              firstMetricIndex === -1 ? [] : visibleColumns.slice(firstMetricIndex);
+
             return (
               <tfoot className="bg-[#0b1b3d] text-white font-mono text-[10px] font-bold border-t-2 border-[#132c5e] sticky bottom-0 z-30 shadow-[0_-2px_6px_rgba(0,0,0,0.25)]">
                 <tr>
-                  <td colSpan={11} className="py-1.5 px-2.5 uppercase tracking-wider text-left border-r border-[#1a386b] sticky bottom-0 left-0 z-40 bg-[#0b1b3d] shadow-[2px_-2px_4px_rgba(0,0,0,0.25)]">
+                  <td
+                    colSpan={leadingSpan}
+                    className="py-1.5 px-2.5 uppercase tracking-wider text-left border-r border-[#1a386b] sticky bottom-0 left-0 z-40 bg-[#0b1b3d] shadow-[2px_-2px_4px_rgba(0,0,0,0.25)] whitespace-nowrap"
+                  >
                     TOTAL SUMMARY ({filteredData.length} PIs)
                   </td>
-                  {/* Total Order Quantity */}
-                  <td className="py-1.5 px-2.5 text-right tabular-nums text-white border-r border-[#1a386b]">
-                    {totals.totalOrder.toLocaleString()}
-                  </td>
-                  {/* Total Delivery Quantity */}
-                  <td className="py-1.5 px-2.5 text-right tabular-nums text-emerald-300 border-r border-[#1a386b]">
-                    {totals.totalDeliv.toLocaleString()}
-                  </td>
-                  {/* Total Balance Quantity */}
-                  <td className="py-1.5 px-2.5 text-right tabular-nums text-amber-300 border-r border-[#1a386b]">
-                    {totals.totalBal.toLocaleString()}
-                  </td>
-                  {/* Delivery Status */}
-                  <td className="py-1.5 px-2.5 border-r border-[#1a386b] text-center text-slate-400 font-sans text-[10px]">
-                    -
-                  </td>
-                  {/* 4 Workflow Stages */}
-                  <td colSpan={4} className="py-1.5 px-2.5 border-r border-[#1a386b] text-center text-slate-400 font-sans text-[10px]">
-                    Workflow Stages
-                  </td>
-                  {/* Draft Confirm Days Average */}
-                  <td className="py-1.5 px-2.5 text-center tabular-nums text-amber-300 border-r border-[#1a386b]">
-                    {avgConfirmDays}
-                  </td>
-                  {/* 3 Auto Determined Stage Columns */}
-                  <td colSpan={3} className="py-1.5 px-2.5 text-right text-slate-300 font-sans text-[10px] border-r border-[#1a386b]">
-                    Auto Determined Status
-                  </td>
-                  {/* TC Status Footer - FROZEN BOTTOM & RIGHT */}
-                  <td className="py-1.5 px-3 text-right font-mono text-[10px] text-emerald-300 font-bold whitespace-nowrap sticky bottom-0 right-0 z-40 bg-[#0b1b3d] border-l border-[#1a386b] shadow-[-6px_-2px_10px_-2px_rgba(0,0,0,0.35)]">
-                    Live Status Frozen
-                  </td>
+                  {remainingCols.map((colId, rIdx) => {
+                    const isLastCol = rIdx === remainingCols.length - 1;
+                    if (colId === 'orderQuantity') {
+                      return (
+                        <td key={colId} className="py-1.5 px-2.5 text-right tabular-nums text-white border-r border-[#1a386b]">
+                          {totals.totalOrder.toLocaleString()}
+                        </td>
+                      );
+                    }
+                    if (colId === 'deliveryQuantity') {
+                      return (
+                        <td key={colId} className="py-1.5 px-2.5 text-right tabular-nums text-emerald-300 border-r border-[#1a386b]">
+                          {totals.totalDeliv.toLocaleString()}
+                        </td>
+                      );
+                    }
+                    if (colId === 'balanceQuantity') {
+                      return (
+                        <td key={colId} className="py-1.5 px-2.5 text-right tabular-nums text-amber-300 border-r border-[#1a386b]">
+                          {totals.totalBal.toLocaleString()}
+                        </td>
+                      );
+                    }
+                    if (colId === 'draftConfirmDays') {
+                      return (
+                        <td key={colId} className="py-1.5 px-2.5 text-center tabular-nums text-amber-300 border-r border-[#1a386b]">
+                          {avgConfirmDays}
+                        </td>
+                      );
+                    }
+                    if (colId === 'tcStatus') {
+                      return (
+                        <td
+                          key={colId}
+                          className={`py-1.5 px-3 text-right font-mono text-[10px] text-emerald-300 font-bold whitespace-nowrap bg-[#0b1b3d] border-l border-[#1a386b] ${
+                            isLastCol
+                              ? 'sticky bottom-0 right-0 z-40 shadow-[-6px_-2px_10px_-2px_rgba(0,0,0,0.35)]'
+                              : 'border-r border-[#1a386b]'
+                          }`}
+                        >
+                          Live Status Frozen
+                        </td>
+                      );
+                    }
+                    return (
+                      <td
+                        key={colId}
+                        className="py-1.5 px-2.5 border-r border-[#1a386b] text-center text-slate-400 font-sans text-[10px]"
+                      >
+                        -
+                      </td>
+                    );
+                  })}
                 </tr>
               </tfoot>
             );
@@ -1112,7 +1240,9 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
         <div className="flex items-center gap-2 text-[10px]">
           <span>Showing <strong className="text-slate-800">{filteredData.length}</strong> records</span>
           <span>·</span>
-          <span>Scroll horizontally or use arrow buttons to explore all 19 columns</span>
+          <span>
+            {visibleColumns.length} of {ALL_TC_COLUMNS.length} columns visible
+          </span>
         </div>
 
         <div className="flex items-center gap-3 font-mono text-[11px]">
@@ -1171,6 +1301,22 @@ export const PendingAttentionTable: React.FC<PendingAttentionTableProps> = ({
         data={data}
         onSelectPI={onSelectPI}
       />
+
+      {/* Admin-Only Column Configuration Modal (Show/Hide & Reorder) */}
+      {isAdmin && (
+        <ColumnReorderModal
+          isOpen={isColumnModalOpen}
+          onClose={() => setIsColumnModalOpen(false)}
+          columns={ALL_TC_COLUMNS.map((c) => ({ id: c.id, label: c.label }))}
+          columnOrder={columnOrder}
+          hiddenColumns={hiddenColumns}
+          onReorder={handleSetColumnOrder}
+          onToggleVisibility={handleToggleColumnVisibility}
+          onShowAll={handleShowAllColumns}
+          onReset={handleResetColumnOrder}
+          title="Configure TC Master Columns"
+        />
+      )}
     </div>
   );
 };

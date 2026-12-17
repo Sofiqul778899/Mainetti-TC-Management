@@ -44,6 +44,10 @@ import {
   clearPisInSql,
   fetchAppSettingsFromSql,
   saveAppSettingsToSql,
+  fetchTableLayoutsFromServer,
+  saveTableLayoutToServer,
+  saveAllTableLayoutsToServer,
+  resetTableLayoutsOnServer,
 } from './utils/sqlApiClient';
 import {
   AppControlSettings,
@@ -53,6 +57,17 @@ import {
   resolveInitialTab,
   normalizeAppSettings,
 } from './utils/appSettings';
+import {
+  DEFAULT_TABLE_COLUMN_ORDERS,
+  GlobalTableLayouts,
+  TableColumnLayout,
+  TableLayoutKey,
+  clearGlobalTableLayouts,
+  loadGlobalTableLayouts,
+  normalizeTableLayout,
+  resolveTableLayout,
+  saveGlobalTableLayouts,
+} from './utils/tableColumnLayouts';
 import {
   AppAppearanceSettings,
   applyAppearanceToDocument,
@@ -140,6 +155,8 @@ export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatusInfo | null>(null);
   const [sqlHealth, setSqlHealth] = useState<SqlHealthStatus | null>(null);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState<boolean>(false);
+  const [tableLayouts, setTableLayouts] = useState<GlobalTableLayouts>(() => loadGlobalTableLayouts());
+  const isAdmin = authUser?.role === 'Admin';
 
   // Public bootstrap check: authentication setup status + SQL Express health
   useEffect(() => {
@@ -197,6 +214,7 @@ export default function App() {
   // Protected synchronization: SQL Server Express (runs only after user signs in)
   useEffect(() => {
     if (!authUser) return;
+    const currentUser = authUser;
     let cancelled = false;
 
     async function initLocalDatabaseSync() {
@@ -215,6 +233,27 @@ export default function App() {
         const refreshedStatus = await fetchAuthStatus();
         if (!cancelled && refreshedStatus) setAuthStatus(refreshedStatus);
         return;
+      }
+
+      const remoteLayouts = await fetchTableLayoutsFromServer();
+      if (cancelled) return;
+      if (remoteLayouts) {
+        if (Object.keys(remoteLayouts).length > 0) {
+          setTableLayouts(remoteLayouts);
+          saveGlobalTableLayouts(remoteLayouts);
+        } else if (currentUser.role === 'Admin') {
+          const localLayouts = loadGlobalTableLayouts();
+          if (Object.keys(localLayouts).length > 0) {
+            const pushed = await saveAllTableLayoutsToServer(localLayouts);
+            if (!cancelled && pushed.ok && pushed.layouts) {
+              setTableLayouts(pushed.layouts);
+              saveGlobalTableLayouts(pushed.layouts);
+            }
+          }
+        } else {
+          setTableLayouts({});
+          clearGlobalTableLayouts();
+        }
       }
 
       const health = await fetchSqlHealth();
@@ -267,6 +306,55 @@ export default function App() {
       cancelled = true;
     };
   }, [authUser?.id]);
+
+  // Keep global table layouts synchronized across Admin & Users on tab switch / focus
+  useEffect(() => {
+    if (!authUser) return;
+    let cancelled = false;
+    const syncLayouts = async () => {
+      const remoteLayouts = await fetchTableLayoutsFromServer();
+      if (!cancelled && remoteLayouts) {
+        setTableLayouts(remoteLayouts);
+        saveGlobalTableLayouts(remoteLayouts);
+      }
+    };
+    syncLayouts();
+    window.addEventListener('focus', syncLayouts);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', syncLayouts);
+    };
+  }, [authUser?.id, activeTab]);
+
+  const handleUpdateTableLayout = async (tableKey: TableLayoutKey, nextLayout: TableColumnLayout) => {
+    if (!isAdmin) return;
+    const normalized = normalizeTableLayout(nextLayout, DEFAULT_TABLE_COLUMN_ORDERS[tableKey]);
+    setTableLayouts((prev) => {
+      const updated = { ...prev, [tableKey]: normalized };
+      saveGlobalTableLayouts(updated);
+      return updated;
+    });
+    const res = await saveTableLayoutToServer(tableKey, normalized);
+    if (res.ok && res.layouts) {
+      setTableLayouts(res.layouts);
+      saveGlobalTableLayouts(res.layouts);
+    }
+  };
+
+  const handleResetTableLayout = async (tableKey: TableLayoutKey) => {
+    if (!isAdmin) return;
+    await handleUpdateTableLayout(tableKey, {
+      order: [...DEFAULT_TABLE_COLUMN_ORDERS[tableKey]],
+      hidden: [],
+    });
+  };
+
+  const handleResetAllTableLayouts = async () => {
+    if (!isAdmin) return;
+    setTableLayouts({});
+    clearGlobalTableLayouts();
+    await resetTableLayoutsOnServer();
+  };
 
   // Keep SQL connection state synchronized automatically based on configured interval
   useEffect(() => {
@@ -967,6 +1055,10 @@ export default function App() {
                 onExport={handleExportCSV}
                 onBatchUpdatePIs={handleBatchUpdatePIs}
                 isFullPage={true}
+                isAdmin={isAdmin}
+                tableLayout={resolveTableLayout(tableLayouts, 'tc_master')}
+                onUpdateTableLayout={(next) => handleUpdateTableLayout('tc_master', next)}
+                onResetTableLayout={() => handleResetTableLayout('tc_master')}
               />
             </div>
           ) : activeTab === 'Commercial Follow-up' ? (
@@ -983,6 +1075,10 @@ export default function App() {
               onExportCSV={handleExportCSV}
               onBatchUpdatePIs={handleBatchUpdatePIs}
               onUpdatePI={handleUpdatePI}
+              isAdmin={isAdmin}
+              tableLayout={resolveTableLayout(tableLayouts, 'commercial_followup')}
+              onUpdateTableLayout={(next) => handleUpdateTableLayout('commercial_followup', next)}
+              onResetTableLayout={() => handleResetTableLayout('commercial_followup')}
             />
           ) : activeTab === 'CS Team Follow-up' ? (
             /* Dedicated CS Team Follow-up Page (Draft TC Confirmed Waiting) */
@@ -997,6 +1093,10 @@ export default function App() {
               onExportCSV={handleExportCSV}
               onBatchUpdatePIs={handleBatchUpdatePIs}
               onUpdatePI={handleUpdatePI}
+              isAdmin={isAdmin}
+              tableLayout={resolveTableLayout(tableLayouts, 'cs_followup')}
+              onUpdateTableLayout={(next) => handleUpdateTableLayout('cs_followup', next)}
+              onResetTableLayout={() => handleResetTableLayout('cs_followup')}
             />
           ) : activeTab === 'TC Lead Time' ? (
             /* Dedicated TC Lead Time Analysis Page */
@@ -1009,6 +1109,10 @@ export default function App() {
               availableBuyers={availableBuyers}
               onSelectPI={(pi) => setSelectedPi(pi)}
               selectedPiId={selectedPi?.id}
+              isAdmin={isAdmin}
+              tableLayout={resolveTableLayout(tableLayouts, 'tc_leadtime')}
+              onUpdateTableLayout={(next) => handleUpdateTableLayout('tc_leadtime', next)}
+              onResetTableLayout={() => handleResetTableLayout('tc_leadtime')}
             />
           ) : activeTab === 'Mass Balance' ? (
             <MassBalancePage
@@ -1064,6 +1168,7 @@ export default function App() {
               onNavigateTab={setActiveTab}
               authUser={authUser}
               onSignOut={handleSignOut}
+              onResetAllTableLayouts={handleResetAllTableLayouts}
             />
           ) : piList.length === 0 ? (
             /* Empty State when no data has been uploaded yet */
@@ -1146,6 +1251,10 @@ export default function App() {
                   selectedPiId={selectedPi?.id}
                   onExport={handleExportCSV}
                   onBatchUpdatePIs={handleBatchUpdatePIs}
+                  isAdmin={isAdmin}
+                  tableLayout={resolveTableLayout(tableLayouts, 'tc_master')}
+                  onUpdateTableLayout={(next) => handleUpdateTableLayout('tc_master', next)}
+                  onResetTableLayout={() => handleResetTableLayout('tc_master')}
                 />
               </div>
             </>

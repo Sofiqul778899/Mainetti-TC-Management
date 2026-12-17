@@ -104,6 +104,7 @@ interface AppSettingsViewProps {
   onNavigateTab: (tab: string) => void;
   authUser?: AuthUser | null;
   onSignOut?: () => void;
+  onResetAllTableLayouts?: () => Promise<void> | void;
 }
 
 export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
@@ -124,6 +125,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   onNavigateTab,
   authUser,
   onSignOut,
+  onResetAllTableLayouts,
 }) => {
   const [activeSection, setActiveSection] = useState<SettingsSection>('general');
   const [draft, setDraft] = useState<AppControlSettings>(settings);
@@ -524,7 +526,18 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
     }
   };
 
-  const handleResetColumns = () => {
+  const isAdmin = authUser?.role === 'Admin';
+
+  const handleResetColumns = async () => {
+    if (!isAdmin) {
+      showNotice('Only Admin can reset table column layouts.', true);
+      return;
+    }
+    if (onResetAllTableLayouts) {
+      await onResetAllTableLayouts();
+      showNotice('All table column layouts reset to default for every user.');
+      return;
+    }
     const count = resetAllTableColumnLayouts();
     showNotice(
       count > 0
@@ -868,9 +881,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-4">
             <div className="border-b border-slate-100 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900">Compliance & Mass Balance Rules</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Thresholds applied to Declaration alerts and Mass Balance loss calculations.
-              </p>
             </div>
 
             <div className="space-y-3">
@@ -965,9 +975,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
             <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">TC Lead Time SLA Thresholds</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Target day limits synced directly with the TC Lead Time tracker.
-                </p>
               </div>
               <button
                 type="button"
@@ -1019,9 +1026,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
             <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">SQL Server Express Connection</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Automatic database creation, schema migration, and keep-alive sync.
-                </p>
               </div>
               <button
                 type="button"
@@ -1047,9 +1051,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                   : sqlHealth?.configured
                   ? 'SQL Server Unreachable (Using Browser Fallback)'
                   : 'SQL Server Not Configured (Using Browser Storage)'}
-              </div>
-              <div className="text-[11px] font-mono mt-1 opacity-90">
-                Server: {sqlHealth?.server || 'Not set'} · Database: {sqlHealth?.database || 'mainetti_tc_db'} · Schema: {sqlHealth?.schemaReady ? 'Ready' : 'Pending'}
               </div>
             </div>
 
@@ -1132,9 +1133,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Local PC .env Configuration</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Place this in your project root `.env` when running locally in VS Code.
-                </p>
               </div>
               <button
                 type="button"
@@ -1153,9 +1151,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
             <pre className="bg-slate-900 text-emerald-300 p-3 rounded-sm font-mono text-xs overflow-x-auto leading-relaxed">
               {ENV_TEMPLATE}
             </pre>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              On startup, the backend automatically creates <code className="bg-slate-100 px-1 rounded">mainetti_tc_db</code>, builds missing tables, and adds any new columns without manual SQL queries.
-            </p>
+
           </div>
         </div>
       )}
@@ -1173,7 +1169,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
               <div className="text-2xl font-bold text-[#0b1b3d] font-mono">
                 {teamUsers.length || 1} <span className="text-xs font-semibold text-emerald-600 font-sans">Active</span>
               </div>
-              <div className="text-[11px] text-slate-500">Role &amp; page-level access controlled</div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-1">
@@ -1184,7 +1179,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
               <div className="text-2xl font-bold text-emerald-700 font-mono">
                 {teamUsers.filter((u) => u.permissions?.canWrite !== false).length + 1} <span className="text-xs font-semibold text-slate-500 font-sans">Managed</span>
               </div>
-              <div className="text-[11px] text-slate-500">Per-page read / write control</div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-1">
@@ -1195,7 +1189,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
               <div className="text-sm font-bold text-slate-900 pt-1">
                 Active Session Secured
               </div>
-              <div className="text-[11px] text-slate-500">Encrypted token with Scrypt hashing</div>
             </div>
           </div>
 
@@ -1209,7 +1202,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                     <Users className="w-4 h-4 text-[#0b1b3d]" />
                     <span>User Directory</span>
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Select a user to configure page access.</p>
                 </div>
               </div>
 
@@ -1301,9 +1293,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                     </div>
 
                     <div>
-                      <div className="text-[11px] font-medium text-slate-600 mb-1">
-                        Allowed Modules (Leave all unchecked for full access to all modules):
-                      </div>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto p-2 bg-white border border-slate-200 rounded-sm">
                         {ALL_OPTIONAL_NAV_TABS.map((tab) => {
                           const isSelected = newUserAllowedTabs.includes(tab.id);
@@ -1336,7 +1325,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                       className="w-full py-1.5 text-xs font-semibold bg-[#0b1b3d] hover:bg-[#162d59] text-white rounded-sm cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
-                      <span>{isCreatingUser ? 'Creating...' : 'Create &amp; Save User'}</span>
+                      <span>{isCreatingUser ? 'Creating...' : 'Create & Save User'}</span>
                     </button>
                   </div>
                 </form>
@@ -1421,9 +1410,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                     <Shield className="w-4 h-4 text-[#0b1b3d]" />
                     <span>Page List &amp; Read / Write Permission Table</span>
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Configure module access, view rights, and edit controls per user.
-                  </p>
                 </div>
               </div>
 
@@ -1506,7 +1492,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                   <span>Module Permission Matrix</span>
-                  <span className="text-[11px] font-normal text-slate-500">Managed via New User creation form on the left</span>
                 </div>
 
                 <div className="border border-slate-200 rounded-sm overflow-x-auto">
@@ -1558,9 +1543,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-3">
             <div className="border-b border-slate-100 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900">Company Logo</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Used on printable Declaration Letters and Commercial Documents.
-              </p>
             </div>
 
             <div className="h-36 bg-slate-50 border border-slate-200 rounded-sm flex items-center justify-center p-3">
@@ -1610,9 +1592,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-3">
             <div className="border-b border-slate-100 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900">Authorized Seal & Signature</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Stamped onto exported PDF Declaration Letters.
-              </p>
             </div>
 
             <div className="h-36 bg-slate-50 border border-slate-200 rounded-sm flex items-center justify-center p-3">
@@ -1666,9 +1645,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-4">
             <div className="border-b border-slate-100 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900">Full App Backup & Restore</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Export or restore all PI records, Mass Balance batches, and App Settings as JSON.
-              </p>
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-center border border-slate-200 rounded-sm p-2.5 bg-slate-50">
@@ -1727,9 +1703,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           <div className="bg-white border border-slate-200 rounded-sm p-4 space-y-3">
             <div className="border-b border-slate-100 pb-2.5">
               <h2 className="text-sm font-bold text-slate-900">Storage & Layout Maintenance</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Reset customized table columns or clear cached datasets.
-              </p>
             </div>
 
             <div className="space-y-2.5">
@@ -1738,26 +1711,31 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                   <div className="text-xs font-semibold text-slate-800">
                     Reset Table Column Layouts
                   </div>
-                  <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                    {savedColumnLayoutCount} custom layout(s) stored
+                  <div className="text-[11px] text-slate-500">
+                    {isAdmin
+                      ? 'Applies default column order and visibility across all users.'
+                      : 'Managed by Admin only.'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleResetColumns}
-                  className="px-3 py-1.5 text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-sm cursor-pointer whitespace-nowrap"
-                >
-                  Reset Columns
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={handleResetColumns}
+                    className="px-3 py-1.5 text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-sm cursor-pointer whitespace-nowrap"
+                  >
+                    Reset Columns
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 rounded-sm">
+                    Admin Only
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100">
                 <div>
                   <div className="text-xs font-semibold text-slate-800">
                     Clear Delivery Challan Cache
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Removes cached delivery report lookup map from browser storage
                   </div>
                 </div>
                 <button
@@ -1773,9 +1751,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                 <div>
                   <div className="text-xs font-semibold text-red-800">
                     Clear All PI Records
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Removes all {piData.length} loaded PIs from local storage{sqlHealth?.connected ? ' and SQL Server' : ''}
                   </div>
                 </div>
 

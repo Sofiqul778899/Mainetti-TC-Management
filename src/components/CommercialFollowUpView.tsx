@@ -30,6 +30,15 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { ColumnReorderModal, ColumnDef } from './ColumnReorderModal';
+import {
+  DEFAULT_TABLE_COLUMN_ORDERS,
+  TableColumnLayout,
+  getVisibleColumnIds,
+  normalizeTableLayout,
+  reorderColumnIds,
+  showAllColumnsLayout,
+  toggleColumnVisibility,
+} from '../utils/tableColumnLayouts';
 
 interface CommercialFollowUpViewProps {
   data: PIData[];
@@ -44,6 +53,10 @@ interface CommercialFollowUpViewProps {
   onSaveToGoogleSheets?: () => void;
   onBatchUpdatePIs?: (ids: string[], updates: Partial<PIData>) => void;
   onUpdatePI?: (updatedPI: PIData) => void;
+  isAdmin?: boolean;
+  tableLayout?: TableColumnLayout;
+  onUpdateTableLayout?: (next: TableColumnLayout) => void;
+  onResetTableLayout?: () => void;
 }
 
 type SortField =
@@ -116,7 +129,9 @@ export const ALL_COMMERCIAL_COLUMNS: ColumnDef[] = [
   { id: 'receivedCommercialDocDate', label: 'Rec Comm Doc Date' },
 ];
 
-const DEFAULT_COMMERCIAL_COLUMN_ORDER = ALL_COMMERCIAL_COLUMNS.map((c) => c.id);
+const DEFAULT_COMMERCIAL_COLUMN_ORDER = [
+  ...DEFAULT_TABLE_COLUMN_ORDERS.commercial_followup,
+];
 const STORAGE_KEY_COMMERCIAL_COLUMNS = 'commercial_followup_column_order_v1';
 
 export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
@@ -132,6 +147,10 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
   onSaveToGoogleSheets,
   onBatchUpdatePIs,
   onUpdatePI,
+  isAdmin = false,
+  tableLayout,
+  onUpdateTableLayout,
+  onResetTableLayout,
 }) => {
   // Default: only PIs with TC Request Date and document not received, sorted by most days pending first
   const [viewMode, setViewMode] = useState<FollowUpViewMode>('waiting');
@@ -143,49 +162,90 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
   const [isColumnModalOpen, setIsColumnModalOpen] = useState<boolean>(false);
   const [quickReceivedDate, setQuickReceivedDate] = useState<string>(new Date().toISOString().slice(0, 10));
 
-  // Column Reorder State
-  const [columnOrder, setColumnOrder] = useState<string[]>(() => {
+  const [localLayout, setLocalLayout] = useState<TableColumnLayout>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_COMMERCIAL_COLUMNS);
       if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter((id) => DEFAULT_COMMERCIAL_COLUMN_ORDER.includes(id));
-          DEFAULT_COMMERCIAL_COLUMN_ORDER.forEach((id) => {
-            if (!valid.includes(id)) valid.push(id);
-          });
-          return valid;
-        }
+        return normalizeTableLayout(JSON.parse(saved), DEFAULT_COMMERCIAL_COLUMN_ORDER);
       }
-    } catch (e) {}
-    return DEFAULT_COMMERCIAL_COLUMN_ORDER;
+    } catch {
+      // ignore
+    }
+    return { order: [...DEFAULT_COMMERCIAL_COLUMN_ORDER], hidden: [] };
   });
+
+  const activeLayout = useMemo(
+    () =>
+      tableLayout
+        ? normalizeTableLayout(tableLayout, DEFAULT_COMMERCIAL_COLUMN_ORDER)
+        : normalizeTableLayout(localLayout, DEFAULT_COMMERCIAL_COLUMN_ORDER),
+    [tableLayout, localLayout]
+  );
+
+  const columnOrder = activeLayout.order;
+  const hiddenColumns = activeLayout.hidden;
+  const visibleColumns = useMemo(
+    () => getVisibleColumnIds(activeLayout, DEFAULT_COMMERCIAL_COLUMN_ORDER),
+    [activeLayout]
+  );
 
   const [draggedColId, setDraggedColId] = useState<string | null>(null);
   const [dropTargetColId, setDropTargetColId] = useState<string | null>(null);
 
+  const applyLayoutUpdate = (nextLayout: TableColumnLayout) => {
+    if (!isAdmin) return;
+    if (onUpdateTableLayout) {
+      onUpdateTableLayout(nextLayout);
+    } else {
+      setLocalLayout(nextLayout);
+      try {
+        localStorage.setItem(STORAGE_KEY_COMMERCIAL_COLUMNS, JSON.stringify(nextLayout));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const handleSetColumnOrder = (newOrder: string[]) => {
-    setColumnOrder(newOrder);
-    try {
-      localStorage.setItem(STORAGE_KEY_COMMERCIAL_COLUMNS, JSON.stringify(newOrder));
-    } catch (e) {}
+    applyLayoutUpdate(reorderColumnIds(activeLayout, newOrder, DEFAULT_COMMERCIAL_COLUMN_ORDER));
+  };
+
+  const handleToggleColumnVisibility = (colId: string) => {
+    applyLayoutUpdate(toggleColumnVisibility(activeLayout, colId, DEFAULT_COMMERCIAL_COLUMN_ORDER));
+  };
+
+  const handleShowAllColumns = () => {
+    applyLayoutUpdate(showAllColumnsLayout(activeLayout, DEFAULT_COMMERCIAL_COLUMN_ORDER));
   };
 
   const handleResetColumnOrder = () => {
-    setColumnOrder(DEFAULT_COMMERCIAL_COLUMN_ORDER);
-    try {
-      localStorage.removeItem(STORAGE_KEY_COMMERCIAL_COLUMNS);
-    } catch (e) {}
+    if (!isAdmin) return;
+    if (onResetTableLayout) {
+      onResetTableLayout();
+    } else {
+      const def = { order: [...DEFAULT_COMMERCIAL_COLUMN_ORDER], hidden: [] };
+      setLocalLayout(def);
+      try {
+        localStorage.removeItem(STORAGE_KEY_COMMERCIAL_COLUMNS);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const shiftColumn = (colId: string, direction: 'left' | 'right') => {
-    const idx = columnOrder.indexOf(colId);
-    if (idx === -1) return;
-    const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= columnOrder.length) return;
+    if (!isAdmin) return;
+    const visIdx = visibleColumns.indexOf(colId);
+    if (visIdx === -1) return;
+    const targetVisIdx = direction === 'left' ? visIdx - 1 : visIdx + 1;
+    if (targetVisIdx < 0 || targetVisIdx >= visibleColumns.length) return;
+    const neighborId = visibleColumns[targetVisIdx];
+    const srcIdx = columnOrder.indexOf(colId);
+    const dstIdx = columnOrder.indexOf(neighborId);
+    if (srcIdx === -1 || dstIdx === -1) return;
     const newOrder = [...columnOrder];
-    const [moved] = newOrder.splice(idx, 1);
-    newOrder.splice(targetIdx, 0, moved);
+    const [moved] = newOrder.splice(srcIdx, 1);
+    newOrder.splice(dstIdx, 0, moved);
     handleSetColumnOrder(newOrder);
   };
 
@@ -1029,16 +1089,23 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
               <span>CSV</span>
             </button>
 
-            {/* Columns Reorder Button */}
-            <button
-              type="button"
-              onClick={() => setIsColumnModalOpen(true)}
-              className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm shadow-2xs transition-colors cursor-pointer"
-              title="Reorder table columns"
-            >
-              <SlidersHorizontal className="w-3 h-3 text-blue-900" />
-              <span>Columns</span>
-            </button>
+            {/* Admin-Only Columns Configure Button */}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsColumnModalOpen(true)}
+                className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 rounded-sm shadow-2xs transition-colors cursor-pointer"
+                title="Show, hide, or reorder table columns (Admin only)"
+              >
+                <SlidersHorizontal className="w-3 h-3 text-blue-900" />
+                <span>Columns</span>
+                {hiddenColumns.length > 0 && (
+                  <span className="font-mono text-[9px] bg-blue-100 text-blue-900 font-bold px-1 rounded-xs">
+                    {visibleColumns.length}/{ALL_COMMERCIAL_COLUMNS.length}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1047,7 +1114,11 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
           ref={tableContainerRef}
           className="overflow-x-auto overflow-y-auto table-scrollbar relative border-b border-slate-200 h-[calc(100vh-250px)] max-h-[calc(100vh-250px)] min-h-[420px]"
         >
-          <table className="w-full text-left border-collapse min-w-[1300px]">
+          <table
+            className={`w-full text-left border-collapse ${
+              visibleColumns.length > 7 ? 'min-w-[1160px]' : 'min-w-full'
+            }`}
+          >
             {/* Sticky Navy Header */}
             <thead className="sticky top-0 z-30 shadow-[0_2px_4px_rgba(0,0,0,0.15)]">
               <tr className="bg-[#0b1b3d] text-white text-[10px] font-bold uppercase tracking-wider select-none">
@@ -1062,31 +1133,35 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
                   />
                 </th>
 
-                {/* Dynamic Columns */}
-                {columnOrder.map((colId, index) => {
+                {/* Dynamic Visible Columns */}
+                {visibleColumns.map((colId, index) => {
                   const meta = ALL_COMMERCIAL_COLUMNS.find((c) => c.id === colId);
                   if (!meta) return null;
-                  const isDragging = draggedColId === colId;
-                  const isDropTarget = dropTargetColId === colId;
+                  const isDragging = isAdmin && draggedColId === colId;
+                  const isDropTarget = isAdmin && dropTargetColId === colId;
 
                   return (
                     <th
                       key={colId}
-                      draggable={true}
+                      draggable={isAdmin}
                       onDragStart={(e) => {
+                        if (!isAdmin) return;
                         e.dataTransfer.setData('text/plain', colId);
                         setDraggedColId(colId);
                       }}
                       onDragOver={(e) => {
+                        if (!isAdmin) return;
                         e.preventDefault();
                         if (draggedColId && draggedColId !== colId) {
                           setDropTargetColId(colId);
                         }
                       }}
                       onDragLeave={() => {
+                        if (!isAdmin) return;
                         if (dropTargetColId === colId) setDropTargetColId(null);
                       }}
                       onDrop={(e) => {
+                        if (!isAdmin) return;
                         e.preventDefault();
                         const srcId = e.dataTransfer.getData('text/plain') || draggedColId;
                         if (srcId && srcId !== colId) {
@@ -1102,37 +1177,47 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
                         setDraggedColId(null);
                         setDropTargetColId(null);
                       }}
-                      className={`py-1.5 px-2.5 cursor-grab active:cursor-grabbing hover:bg-[#132c5e] transition-colors border-r border-[#1a386b] whitespace-nowrap select-none group/col ${
+                      onDragEnd={() => {
+                        setDraggedColId(null);
+                        setDropTargetColId(null);
+                      }}
+                      className={`py-1.5 px-2.5 hover:bg-[#132c5e] transition-colors border-r border-[#1a386b] whitespace-nowrap select-none group/col ${
+                        isAdmin ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                      } ${
                         isDragging ? 'opacity-30 bg-blue-900' : ''
                       } ${isDropTarget ? 'border-l-4 border-l-amber-400 bg-[#132c5e]' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <div className="opacity-0 group-hover/col:opacity-100 flex items-center transition-opacity shrink-0 mr-1">
-                          <button
-                            type="button"
-                            disabled={index === 0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              shiftColumn(colId, 'left');
-                            }}
-                            className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
-                            title="Move Left (←)"
-                          >
-                            <ChevronLeft className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={index === columnOrder.length - 1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              shiftColumn(colId, 'right');
-                            }}
-                            className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
-                            title="Move Right (→)"
-                          >
-                            <ChevronRight className="w-3 h-3" />
-                          </button>
-                        </div>
+                        {isAdmin && (
+                          <div className="opacity-0 group-hover/col:opacity-100 flex items-center transition-opacity shrink-0 mr-1">
+                            <button
+                              type="button"
+                              disabled={index === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                shiftColumn(colId, 'left');
+                              }}
+                              aria-label={`Move ${meta.label} left`}
+                              className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
+                              title="Move Left"
+                            >
+                              <ChevronLeft className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={index === visibleColumns.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                shiftColumn(colId, 'right');
+                              }}
+                              aria-label={`Move ${meta.label} right`}
+                              className="p-0.5 hover:bg-white/20 text-amber-300 disabled:opacity-20 rounded cursor-pointer"
+                              title="Move Right"
+                            >
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
 
                         <span
                           onClick={() => handleSort(colId as SortField)}
@@ -1160,7 +1245,7 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
             <tbody className="divide-y divide-slate-200 text-xs font-mono">
               {filteredAndSortedData.length === 0 ? (
                 <tr>
-                  <td colSpan={columnOrder.length + 2} className="py-12 text-center text-slate-500 bg-white">
+                  <td colSpan={visibleColumns.length + 2} className="py-12 text-center text-slate-500 bg-white">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <FileQuestion className="w-8 h-8 text-slate-400" />
                       <p className="font-semibold text-sm text-slate-700">No records found matching criteria</p>
@@ -1201,8 +1286,8 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
                         />
                       </td>
 
-                      {/* Dynamic Row Cells */}
-                      {columnOrder.map((colId) => renderCommercialColumnCell(colId, pi, idx))}
+                      {/* Dynamic Visible Row Cells */}
+                      {visibleColumns.map((colId) => renderCommercialColumnCell(colId, pi, idx))}
 
                       {/* Action Cell */}
                       <td className="py-1.5 px-2.5 text-center whitespace-nowrap border-r border-slate-200" onClick={(e) => e.stopPropagation()}>
@@ -1230,64 +1315,95 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
             </tbody>
 
             {/* Sticky Navy Summary Footer */}
-            <tfoot className="sticky bottom-0 z-30 shadow-[0_-2px_4px_rgba(0,0,0,0.2)] select-none">
-              <tr className="bg-[#0b1b3d] text-white text-[11px] font-mono font-bold">
-                {/* 0, 1, 2, 3: Frozen Footer Label */}
-                <td
-                  colSpan={4}
-                  className="py-2 px-2.5 border-r border-[#1a386b] whitespace-nowrap sticky bottom-0 left-0 z-40 bg-[#0b1b3d] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.35)]"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="uppercase text-[10px] tracking-wider text-blue-200">Total Summary</span>
-                    <span className="bg-blue-900/80 px-1.5 py-0.2 rounded-xs text-[10px] text-white">
-                      {filteredAndSortedData.length} records
-                    </span>
-                  </div>
-                </td>
+            {(() => {
+              const metricCols = new Set([
+                'orderQuantity',
+                'deliveryQuantity',
+                'deliveryStatus',
+                'tcRequestDate',
+                'daysPending',
+                'receivedCommercialDocDate',
+              ]);
+              const firstMetricIdx = visibleColumns.findIndex((c) => metricCols.has(c));
+              const leadingSpan =
+                1 + (firstMetricIdx === -1 ? visibleColumns.length : firstMetricIdx);
+              const remainingCols =
+                firstMetricIdx === -1 ? [] : visibleColumns.slice(firstMetricIdx);
 
-                {/* 4, 5: Empty space */}
-                <td colSpan={2} className="py-2 px-2.5 border-r border-[#1a386b] text-slate-300 text-[10px] font-sans">
-                  Total Order & Delivery Volume
-                </td>
+              return (
+                <tfoot className="sticky bottom-0 z-30 shadow-[0_-2px_4px_rgba(0,0,0,0.2)] select-none">
+                  <tr className="bg-[#0b1b3d] text-white text-[11px] font-mono font-bold">
+                    <td
+                      colSpan={leadingSpan}
+                      className="py-2 px-2.5 border-r border-[#1a386b] whitespace-nowrap sticky bottom-0 left-0 z-40 bg-[#0b1b3d] shadow-[4px_0_6px_-2px_rgba(0,0,0,0.35)]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="uppercase text-[10px] tracking-wider text-blue-200">Total Summary</span>
+                        <span className="bg-blue-900/80 px-1.5 py-0.2 rounded-xs text-[10px] text-white">
+                          {filteredAndSortedData.length} records
+                        </span>
+                      </div>
+                    </td>
 
-                {/* 6. Total Order Qty */}
-                <td className="py-2 px-2.5 text-right font-bold text-white border-r border-[#1a386b] tabular-nums">
-                  {footerTotals.totalOrder.toLocaleString()}
-                </td>
+                    {remainingCols.map((colId) => {
+                      if (colId === 'orderQuantity') {
+                        return (
+                          <td key={colId} className="py-2 px-2.5 text-right font-bold text-white border-r border-[#1a386b] tabular-nums">
+                            {footerTotals.totalOrder.toLocaleString()}
+                          </td>
+                        );
+                      }
+                      if (colId === 'deliveryQuantity') {
+                        return (
+                          <td key={colId} className="py-2 px-2.5 text-right font-bold text-emerald-300 border-r border-[#1a386b] tabular-nums">
+                            {footerTotals.totalDeliv.toLocaleString()}
+                          </td>
+                        );
+                      }
+                      if (colId === 'deliveryStatus') {
+                        return (
+                          <td key={colId} className="py-2 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans whitespace-nowrap">
+                            Bal: {footerTotals.totalBalance.toLocaleString()}
+                          </td>
+                        );
+                      }
+                      if (colId === 'tcRequestDate') {
+                        return (
+                          <td key={colId} className="py-2 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans whitespace-nowrap">
+                            Waiting: {footerTotals.waitingCount} PIs
+                          </td>
+                        );
+                      }
+                      if (colId === 'daysPending') {
+                        return (
+                          <td key={colId} className="py-2 px-3 border-r border-[#1a386b] whitespace-nowrap">
+                            <span className="text-amber-300 text-xs font-bold">
+                              Avg: {footerTotals.avgDays} Days
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (colId === 'receivedCommercialDocDate') {
+                        return (
+                          <td key={colId} className="py-2 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans whitespace-nowrap">
+                            Received: {counts.received} PIs
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key={colId} className="py-2 px-2.5 border-r border-[#1a386b] text-slate-400 text-[10px]">
+                          -
+                        </td>
+                      );
+                    })}
 
-                {/* 7. Total Delivery Qty */}
-                <td className="py-2 px-2.5 text-right font-bold text-emerald-300 border-r border-[#1a386b] tabular-nums">
-                  {footerTotals.totalDeliv.toLocaleString()}
-                </td>
-
-                {/* 8. Delivery Status Col */}
-                <td className="py-2 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans">
-                  Bal: {footerTotals.totalBalance.toLocaleString()}
-                </td>
-
-                {/* 9. TC Request Date Col */}
-                <td className="py-2 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans">
-                  Waiting: {footerTotals.waitingCount} PIs
-                </td>
-
-                {/* 10. Avg Days Pending (Day Count col) */}
-                <td className="py-2 px-3 border-r border-[#1a386b] whitespace-nowrap">
-                  <span className="text-amber-300 text-xs font-bold">
-                    Avg: {footerTotals.avgDays} Days
-                  </span>
-                </td>
-
-                {/* 11. Comm. Doc Status Col */}
-                <td className="py-2 px-2.5 text-slate-300 border-r border-[#1a386b] text-[10px] font-sans">
-                  Received: {counts.received} PIs
-                </td>
-
-                {/* 12. Action footer */}
-                <td className="py-2 px-2 text-center text-slate-400 text-[10px] font-sans">
-                  Live Follow-up
-                </td>
-              </tr>
-            </tfoot>
+                    <td className="py-2 px-2 text-center text-slate-400 text-[10px] font-sans whitespace-nowrap">
+                      Live Follow-up
+                    </td>
+                  </tr>
+                </tfoot>
+              );
+            })()}
           </table>
         </div>
 
@@ -1331,15 +1447,21 @@ export const CommercialFollowUpView: React.FC<CommercialFollowUpViewProps> = ({
         }}
       />
 
-      {/* Column Reorder Modal */}
-      <ColumnReorderModal
-        isOpen={isColumnModalOpen}
-        onClose={() => setIsColumnModalOpen(false)}
-        columns={ALL_COMMERCIAL_COLUMNS}
-        columnOrder={columnOrder}
-        onReorder={handleSetColumnOrder}
-        onReset={handleResetColumnOrder}
-      />
+      {/* Admin-Only Column Configuration Modal */}
+      {isAdmin && (
+        <ColumnReorderModal
+          isOpen={isColumnModalOpen}
+          onClose={() => setIsColumnModalOpen(false)}
+          columns={ALL_COMMERCIAL_COLUMNS}
+          columnOrder={columnOrder}
+          hiddenColumns={hiddenColumns}
+          onReorder={handleSetColumnOrder}
+          onToggleVisibility={handleToggleColumnVisibility}
+          onShowAll={handleShowAllColumns}
+          onReset={handleResetColumnOrder}
+          title="Configure Commercial Follow-up Columns"
+        />
+      )}
     </div>
   );
 };
