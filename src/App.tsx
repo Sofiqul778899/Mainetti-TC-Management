@@ -72,6 +72,11 @@ import {
   AppAppearanceSettings,
   applyAppearanceToDocument,
 } from './utils/themeEngine';
+import {
+  loadAuthSession,
+  saveAuthSession,
+  clearAuthSession,
+} from './utils/authSessionStorage';
 import { UploadCloud, FileSpreadsheet, PlusCircle } from 'lucide-react';
 
 export default function App() {
@@ -140,15 +145,10 @@ export default function App() {
   };
 
   const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
-    try {
-      const saved = localStorage.getItem('mainetti_auth_user_v1');
-      const token = localStorage.getItem('mainetti_auth_token_v1');
-      if (saved && token) {
-        setApiAuthToken(token);
-        return JSON.parse(saved);
-      }
-    } catch {
-      // ignore
+    const session = loadAuthSession();
+    if (session) {
+      setApiAuthToken(session.token);
+      return session.user;
     }
     return null;
   });
@@ -179,12 +179,7 @@ export default function App() {
   const handleAuthenticated = ({ token, user }: { token: string; user: AuthUser }) => {
     setApiAuthToken(token);
     setAuthUser(user);
-    try {
-      localStorage.setItem('mainetti_auth_token_v1', token);
-      localStorage.setItem('mainetti_auth_user_v1', JSON.stringify(user));
-    } catch {
-      // ignore
-    }
+    saveAuthSession(token, user);
     setAuthStatus((prev) =>
       prev
         ? { ...prev, initialized: true, userCount: Math.max(1, prev.userCount) }
@@ -201,12 +196,7 @@ export default function App() {
     await logoutSessionApi();
     setAuthUser(null);
     setSelectedPi(null);
-    try {
-      localStorage.removeItem('mainetti_auth_token_v1');
-      localStorage.removeItem('mainetti_auth_user_v1');
-    } catch {
-      // ignore
-    }
+    clearAuthSession();
     const refreshedStatus = await fetchAuthStatus();
     if (refreshedStatus) setAuthStatus(refreshedStatus);
   };
@@ -224,12 +214,7 @@ export default function App() {
       if (!sessionCheck.ok && sessionCheck.status === 401) {
         setApiAuthToken(null);
         setAuthUser(null);
-        try {
-          localStorage.removeItem('mainetti_auth_token_v1');
-          localStorage.removeItem('mainetti_auth_user_v1');
-        } catch {
-          // ignore
-        }
+        clearAuthSession();
         const refreshedStatus = await fetchAuthStatus();
         if (!cancelled && refreshedStatus) setAuthStatus(refreshedStatus);
         return;

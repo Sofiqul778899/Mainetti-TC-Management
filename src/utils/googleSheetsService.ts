@@ -23,10 +23,6 @@ export const getSavedLinkedSheet = (): LinkedSheetConfig | null => {
   return null;
 };
 
-export const syncLinkedSheetFromFirestore = async (): Promise<LinkedSheetConfig | null> => {
-  return null;
-};
-
 export const saveLinkedSheetConfig = (_config: LinkedSheetConfig | null) => {
   try {
     if (typeof localStorage !== 'undefined') {
