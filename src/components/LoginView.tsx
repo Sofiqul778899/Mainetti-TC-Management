@@ -120,29 +120,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden bg-[#eef2f8] text-slate-900 flex flex-col lg:flex-row font-sans">
-      {/* Desktop Right-Side Architectural Diagonal Backdrop */}
+      {/* Desktop Architectural Diagonal Backdrop */}
       <div
-        className="hidden lg:block absolute inset-y-0 right-0 w-[48%] overflow-hidden bg-gradient-to-br from-[#e7edf6] via-[#f4f7fb] to-[#e9eef6] pointer-events-none select-none"
+        className="hidden lg:block absolute inset-0 overflow-hidden bg-gradient-to-br from-[#e7edf6] via-[#f4f7fb] to-[#e9eef6] pointer-events-none select-none"
         aria-hidden="true"
       >
         <div className="absolute -top-28 -right-12 w-72 h-[540px] bg-white/75 rotate-[38deg]" />
         <div className="absolute -top-32 right-24 w-14 h-[520px] bg-gradient-to-b from-[#c81624] via-[#ae101d] to-[#8f0b15] rotate-[38deg] shadow-md" />
         <div className="absolute -top-24 right-44 w-12 h-[480px] bg-[#dbe3f0]/80 rotate-[38deg]" />
         <div className="absolute -bottom-32 right-12 w-80 h-80 bg-white/50 rotate-[38deg]" />
-      </div>
-
-      {/* Desktop Center Factory, Film Rolls & Sustainability Scene (cropped safely before card edge) */}
-      <div
-        className="hidden lg:block absolute inset-y-0 left-0 w-[57.8%] min-[1380px]:w-[63%] 2xl:w-[58%] overflow-hidden pointer-events-none select-none"
-        aria-hidden="true"
-      >
-        <img
-          src="/assets/aistudio/image_93f34bd0.png"
-          alt=""
-          referrerPolicy="no-referrer"
-          className="h-full w-screen max-w-none object-cover object-left"
-        />
-        <div className="absolute inset-y-0 right-0 w-10 bg-gradient-to-r from-transparent to-[#e9eef6]" />
       </div>
 
       {/* Desktop Left Navy Curved Brand Panel */}
@@ -286,7 +272,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       </div>
 
       {/* Right Floating Login Card */}
-      <main className="relative z-20 flex-1 flex items-center justify-center lg:justify-end px-4 py-8 sm:px-8 lg:pr-[4.5%]">
+      <main className="relative z-20 flex-1 flex items-center justify-center px-4 py-8 sm:px-8 lg:px-10">
         <div className="w-full max-w-[465px] min-[1380px]:max-w-[485px] bg-white rounded-2xl overflow-hidden border border-slate-200/90 shadow-[0_20px_50px_rgba(6,24,68,0.16)]">
           <div className="h-1.5 w-full bg-gradient-to-r from-[#b81420] via-[#d01926] to-[#9b0d17]" />
           <div className="p-6 sm:p-8 space-y-5">
