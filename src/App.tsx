@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { PIData, FilterState, TCStatus, UploadedFileInfo, computeAutomatedTcStatus, isCancelledStatus, isCancelledOrder, isCancelledPi } from './types/tc';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -77,6 +77,13 @@ import {
   saveAuthSession,
   clearAuthSession,
 } from './utils/authSessionStorage';
+import {
+  APP_TITLE_SUFFIX,
+  getDocumentTitleForTab,
+  getPathForTab,
+  getTabFromPathname,
+  normalizeRoutePathname,
+} from './utils/appRoutes';
 import { UploadCloud, FileSpreadsheet, PlusCircle } from 'lucide-react';
 
 export default function App() {
@@ -123,10 +130,15 @@ export default function App() {
 
   const [selectedPi, setSelectedPi] = useState<PIData | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const routeTab = getTabFromPathname(window.location.pathname);
+      if (routeTab) return routeTab;
+    }
     const saved = loadFromPersistentStorage();
     const initialSettings = loadAppSettings();
     return resolveInitialTab(initialSettings, Boolean(saved.data && saved.data.length > 0));
   });
+  const hasSyncedInitialRouteRef = useRef(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     return localStorage.getItem('mainetti_sidebar_collapsed') === 'true';
@@ -271,7 +283,11 @@ export default function App() {
             setPiList(cleanedSql);
             if (sqlRes.fileInfo) setActiveFileInfo(sqlRes.fileInfo);
             saveToPersistentStorage(cleanedSql, sqlRes.fileInfo);
-            if (cleanedSql.length > 0 && loadAppSettings().defaultStartupTab === 'Auto') {
+            if (
+              cleanedSql.length > 0 &&
+              loadAppSettings().defaultStartupTab === 'Auto' &&
+              getTabFromPathname(window.location.pathname) === null
+            ) {
               setActiveTab('Dashboard');
             }
             return;
@@ -430,6 +446,43 @@ export default function App() {
       }
     }
   }, [authUser, activeTab]);
+
+  // Keep browser URL bar and tab title synchronized with the active page
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!authUser) {
+      document.title = `Sign In — ${APP_TITLE_SUFFIX}`;
+      return;
+    }
+
+    const targetPath = getPathForTab(activeTab);
+    const currentPath = normalizeRoutePathname(window.location.pathname);
+    document.title = getDocumentTitleForTab(activeTab);
+
+    if (currentPath !== targetPath) {
+      if (!hasSyncedInitialRouteRef.current || currentPath === '/') {
+        window.history.replaceState({ tab: activeTab }, '', targetPath);
+      } else {
+        window.history.pushState({ tab: activeTab }, '', targetPath);
+      }
+    }
+    hasSyncedInitialRouteRef.current = true;
+  }, [authUser, activeTab]);
+
+  // Support browser Back / Forward navigation across pages
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const routeTab = getTabFromPathname(window.location.pathname);
+      if (routeTab) {
+        setActiveTab(routeTab);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   // Handle Excel file import with merged database records and await SQL Server commit
   const handleDataImported = async (
