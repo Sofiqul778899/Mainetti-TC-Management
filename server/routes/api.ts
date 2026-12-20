@@ -24,7 +24,9 @@ import {
   verifySessionToken,
   revokeSessionToken,
   listAuthUsers,
+  getAuthUserById,
   createAuthUser,
+  updateAuthUserPermissions,
   changeUserPassword,
   deleteAuthUser,
   SessionTokenPayload,
@@ -470,17 +472,19 @@ router.post('/auth/logout', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-router.get('/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  res.json({
-    ok: true,
-    user: {
-      id: req.authUser!.sub,
-      username: req.authUser!.username,
-      displayName: req.authUser!.displayName,
-      role: req.authUser!.role,
-      isActive: true,
-    },
-  });
+router.get('/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pool = await getVerifiedSqlPool();
+    const freshUser = await getAuthUserById(pool, req.authUser!.sub);
+    if (!freshUser) {
+      res.status(401).json({ ok: false, error: 'User account is no longer active.' });
+      return;
+    }
+    res.json({ ok: true, user: freshUser });
+  } catch (err) {
+    console.error('GET /api/auth/me error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to verify session.' });
+  }
 });
 
 router.post('/auth/change-password', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -518,8 +522,8 @@ router.get('/auth/users', requireAuth, requireAdmin, async (_req: AuthenticatedR
 router.post('/auth/users', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const pool = await getVerifiedSqlPool();
-    const { username, displayName, role, password } = req.body || {};
-    const result = await createAuthUser(pool, { username, displayName, role, password });
+    const { username, displayName, role, password, permissions } = req.body || {};
+    const result = await createAuthUser(pool, { username, displayName, role, password, permissions });
     if (!result.ok) {
       res.status(result.status).json({ ok: false, error: result.error });
       return;
@@ -528,6 +532,21 @@ router.post('/auth/users', requireAuth, requireAdmin, async (req: AuthenticatedR
   } catch (err) {
     console.error('POST /api/auth/users error:', err);
     res.status(500).json({ ok: false, error: 'Failed to create user account.' });
+  }
+});
+
+router.put('/auth/users/:id/permissions', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const pool = await getVerifiedSqlPool();
+    const result = await updateAuthUserPermissions(pool, req.params.id, req.body?.permissions);
+    if (!result.ok) {
+      res.status(result.status).json({ ok: false, error: result.error });
+      return;
+    }
+    res.json({ ok: true, user: result.user });
+  } catch (err) {
+    console.error('PUT /api/auth/users/:id/permissions error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to update user permissions.' });
   }
 });
 

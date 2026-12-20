@@ -1,15 +1,19 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import sql from 'mssql';
+import {
+  UserPermissions,
+  buildPermissionsFromModules,
+  createFullAccessModules,
+  createNoAccessModules,
+  sanitizeUserPermissions,
+} from '../src/utils/userPermissions.ts';
+
+export type { UserPermissions };
 
 const scryptAsync = promisify(crypto.scrypt);
 
 export type UserRole = 'Admin' | 'Manager' | 'Operator';
-
-export interface UserPermissions {
-  canWrite: boolean;
-  allowedTabs: string[];
-}
 
 export interface PublicAuthUser {
   id: string;
@@ -27,29 +31,7 @@ interface StoredUserRecord extends PublicAuthUser {
 }
 
 export function parsePermissionsJson(raw: unknown): UserPermissions {
-  if (typeof raw === 'string' && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        const canWrite = parsed.canWrite !== false;
-        const allowedTabs = Array.isArray(parsed.allowedTabs)
-          ? parsed.allowedTabs.filter((t: unknown) => typeof t === 'string')
-          : [];
-        return { canWrite, allowedTabs };
-      }
-    } catch {
-      // ignore
-    }
-  }
-  if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    const canWrite = obj.canWrite !== false;
-    const allowedTabs = Array.isArray(obj.allowedTabs)
-      ? obj.allowedTabs.filter((t: unknown) => typeof t === 'string')
-      : [];
-    return { canWrite, allowedTabs };
-  }
-  return { canWrite: true, allowedTabs: [] };
+  return sanitizeUserPermissions(raw);
 }
 
 export interface SessionTokenPayload {
@@ -469,6 +451,53 @@ export async function listAuthUsers(pool: sql.ConnectionPool | null): Promise<Pu
   return Array.from(memoryUsers.values()).map(toPublicUser);
 }
 
+export async function getAuthUserById(
+  pool: sql.ConnectionPool | null,
+  userId: string
+): Promise<PublicAuthUser | null> {
+  if (!userId) return null;
+  if (userId === 'env_admin') {
+    const envCfg = getEnvAdminConfig();
+    if (!envCfg.configured) return null;
+    return {
+      id: 'env_admin',
+      username: envCfg.username,
+      displayName: envCfg.displayName,
+      role: 'Admin',
+      isActive: true,
+      permissions: buildPermissionsFromModules(createFullAccessModules()),
+    };
+  }
+  if (pool) {
+    const res = await pool
+      .request()
+      .input('id', sql.NVarChar(100), userId)
+      .query(`
+        SELECT id, username, display_name, role, is_active, permissions_json, last_login_at, created_at
+        FROM dbo.app_users
+        WHERE id = @id
+      `);
+    const r = res.recordset[0];
+    if (!r || !r.is_active) return null;
+    return {
+      id: r.id,
+      username: r.username,
+      displayName: r.display_name,
+      role: normalizeRole(r.role),
+      isActive: Boolean(r.is_active),
+      permissions: parsePermissionsJson(r.permissions_json),
+      lastLoginAt: r.last_login_at ? new Date(r.last_login_at).toISOString() : null,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+    };
+  }
+  for (const record of memoryUsers.values()) {
+    if (record.id === userId && record.isActive) {
+      return toPublicUser(record);
+    }
+  }
+  return null;
+}
+
 export async function createAuthUser(
   pool: sql.ConnectionPool | null,
   input: { username: unknown; displayName: unknown; role: unknown; password: unknown; permissions?: unknown }
@@ -484,7 +513,12 @@ export async function createAuthUser(
       ? input.displayName.trim().replace(/\s+/g, ' ').slice(0, 80)
       : uCheck.value;
   const role = normalizeRole(input.role);
-  const permissions = parsePermissionsJson(input.permissions);
+  const permissions: UserPermissions =
+    role === 'Admin'
+      ? buildPermissionsFromModules(createFullAccessModules())
+      : input.permissions !== undefined
+        ? parsePermissionsJson(input.permissions)
+        : buildPermissionsFromModules(createNoAccessModules());
   const permissionsJsonStr = JSON.stringify(permissions);
   const passwordHash = await hashPassword(pCheck.value);
   const userId = `usr_${crypto.randomUUID()}`;
@@ -596,6 +630,75 @@ export async function changeUserPassword(
   }
   record.passwordHash = newHash;
   return { ok: true };
+}
+
+export async function updateAuthUserPermissions(
+  pool: sql.ConnectionPool | null,
+  targetUserId: string,
+  rawPermissions: unknown
+): Promise<{ ok: true; user: PublicAuthUser } | { ok: false; status: number; error: string }> {
+  if (!targetUserId) {
+    return { ok: false, status: 400, error: 'Target user ID is required.' };
+  }
+  if (targetUserId === 'env_admin') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Administrator accounts always have full access.',
+    };
+  }
+
+  const sanitized = sanitizeUserPermissions(rawPermissions);
+
+  if (pool) {
+    const existingRes = await pool
+      .request()
+      .input('id', sql.NVarChar(100), targetUserId)
+      .query(`
+        SELECT id, username, display_name, role, is_active, permissions_json, last_login_at, created_at
+        FROM dbo.app_users
+        WHERE id = @id
+      `);
+    const row = existingRes.recordset[0];
+    if (!row) {
+      return { ok: false, status: 404, error: 'User account not found.' };
+    }
+    const role = normalizeRole(row.role);
+    const finalPermissions =
+      role === 'Admin'
+        ? buildPermissionsFromModules(createFullAccessModules())
+        : sanitized;
+    await pool
+      .request()
+      .input('id', sql.NVarChar(100), targetUserId)
+      .input('permissions_json', sql.NVarChar(sql.MAX), JSON.stringify(finalPermissions))
+      .query('UPDATE dbo.app_users SET permissions_json = @permissions_json WHERE id = @id');
+
+    return {
+      ok: true,
+      user: {
+        id: row.id,
+        username: row.username,
+        displayName: row.display_name,
+        role,
+        isActive: Boolean(row.is_active),
+        permissions: finalPermissions,
+        lastLoginAt: row.last_login_at ? new Date(row.last_login_at).toISOString() : null,
+        createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+      },
+    };
+  }
+
+  for (const record of memoryUsers.values()) {
+    if (record.id === targetUserId) {
+      record.permissions =
+        record.role === 'Admin'
+          ? buildPermissionsFromModules(createFullAccessModules())
+          : sanitized;
+      return { ok: true, user: toPublicUser(record) };
+    }
+  }
+  return { ok: false, status: 404, error: 'User account not found.' };
 }
 
 export async function deleteAuthUser(

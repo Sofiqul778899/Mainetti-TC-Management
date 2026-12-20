@@ -20,6 +20,7 @@ import {
 import type { UploadedFileInfo } from '../types/tc';
 import type { AuthUser } from '../utils/sqlApiClient';
 import { PROTECTED_NAV_TABS } from '../utils/appSettings';
+import { canUserAccessTab } from '../utils/userPermissions';
 
 interface SidebarProps {
   activeTab: string;
@@ -146,15 +147,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const allowedTabs =
-    authUser?.role === 'Admin' || !authUser?.permissions?.allowedTabs || authUser.permissions.allowedTabs.length === 0
-      ? null
-      : new Set([...authUser.permissions.allowedTabs, 'App Setting', 'Dashboard']);
-
   const visibleNavItems = navItems.filter((item) => {
     const isHiddenBySettings = !PROTECTED_NAV_TABS.has(item.id) && hiddenNavTabs.includes(item.id);
     if (isHiddenBySettings) return false;
-    if (allowedTabs && !allowedTabs.has(item.id)) return false;
+    if (authUser && !canUserAccessTab(authUser, item.id)) return false;
     return true;
   });
 

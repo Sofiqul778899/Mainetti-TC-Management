@@ -6,6 +6,7 @@ import {
   TableLayoutKey,
   normalizeAllTableLayouts,
 } from './tableColumnLayouts';
+import type { UserPermissions } from './userPermissions';
 
 // In-memory Bearer token held strictly in JS runtime memory (never stored in localStorage/sessionStorage)
 let inMemoryAuthToken: string | null = null;
@@ -32,7 +33,7 @@ export interface AuthUser {
   displayName: string;
   role: 'Admin' | 'Manager' | 'Operator';
   isActive: boolean;
-  permissions?: { canWrite: boolean; allowedTabs: string[] };
+  permissions?: UserPermissions;
   lastLoginAt?: string | null;
   createdAt?: string | null;
 }
@@ -182,7 +183,7 @@ export async function createAuthUserApi(input: {
   displayName: string;
   role: 'Admin' | 'Manager' | 'Operator';
   password: string;
-  permissions?: { canWrite: boolean; allowedTabs: string[] };
+  permissions?: UserPermissions;
 }): Promise<{ ok: true; user: AuthUser } | { ok: false; error: string }> {
   try {
     const res = await fetch('/api/auth/users', {
@@ -197,6 +198,26 @@ export async function createAuthUserApi(input: {
     return { ok: true, user: json.user };
   } catch {
     return { ok: false, error: 'Network error while creating user.' };
+  }
+}
+
+export async function updateAuthUserPermissionsApi(
+  userId: string,
+  permissions: UserPermissions
+): Promise<{ ok: true; user: AuthUser } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`/api/auth/users/${encodeURIComponent(userId)}/permissions`, {
+      method: 'PUT',
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ permissions }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      return { ok: false, error: json.error || 'Failed to save user permissions.' };
+    }
+    return { ok: true, user: json.user };
+  } catch {
+    return { ok: false, error: 'Network error while saving user permissions.' };
   }
 }
 

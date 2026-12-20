@@ -37,6 +37,7 @@ import {
   saveMassBalanceToSql,
   fetchAuthUsersApi,
   createAuthUserApi,
+  updateAuthUserPermissionsApi,
   deleteAuthUserApi,
   changeMyPasswordApi,
 } from '../utils/sqlApiClient';
@@ -51,6 +52,18 @@ import {
   buildFullBackupPayload,
   parseBackupPayload,
 } from '../utils/appSettings';
+import {
+  ModulePermission,
+  PERMISSION_PAGES,
+  applyModulePermissionChange,
+  buildPermissionsFromModules,
+  createFullAccessModules,
+  createNoAccessModules,
+  createReadOnlyModules,
+  getModulePermissionStatus,
+  resolveUserModuleMap,
+  summarizeUserPermissions,
+} from '../utils/userPermissions';
 import type { SlaSettings } from './TcLeadTimeView';
 import {
   getMainettiLogo,
@@ -159,10 +172,16 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   const [newDisplayName, setNewDisplayName] = useState('');
   const [newUserRole, setNewUserRole] = useState<'Admin' | 'Manager' | 'Operator'>('Operator');
   const [newUserPassword, setNewUserPassword] = useState('');
-  const [newUserCanWrite, setNewUserCanWrite] = useState<boolean>(true);
-  const [newUserAllowedTabs, setNewUserAllowedTabs] = useState<string[]>([]);
   const [isCreatingUser, setIsCreatingUser] = useState(false);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [editingModules, setEditingModules] = useState<Record<string, ModulePermission>>(() =>
+    createNoAccessModules()
+  );
+  const [hasUnsavedPermissionChanges, setHasUnsavedPermissionChanges] = useState(false);
+  const [isSavingPermissions, setIsSavingPermissions] = useState(false);
+  const [newlyCreatedBannerUserId, setNewlyCreatedBannerUserId] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const sealInputRef = useRef<HTMLInputElement>(null);
@@ -170,6 +189,18 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
 
   const showNotice = (text: string, isError = false) => {
     setFeedback({ text, isError });
+  };
+
+  const selectedUser = React.useMemo(
+    () => teamUsers.find((u) => u.id === selectedUserId) ?? null,
+    [teamUsers, selectedUserId]
+  );
+
+  const selectUserForPermissions = (user: AuthUser, fromNewCreation = false) => {
+    setSelectedUserId(user.id);
+    setEditingModules(resolveUserModuleMap(user.permissions, user.role));
+    setHasUnsavedPermissionChanges(false);
+    setNewlyCreatedBannerUserId(fromNewCreation && user.role !== 'Admin' ? user.id : null);
   };
 
   React.useEffect(() => {
@@ -182,6 +213,16 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
         setIsLoadingUsers(false);
         if (res.ok) {
           setTeamUsers(res.users);
+          setSelectedUserId((prevId) => {
+            const existing = res.users.find((u) => u.id === prevId);
+            const fallback = existing ?? res.users.find((u) => u.role !== 'Admin') ?? res.users[0] ?? null;
+            if (fallback) {
+              setEditingModules(resolveUserModuleMap(fallback.permissions, fallback.role));
+              setHasUnsavedPermissionChanges(false);
+              return fallback.id;
+            }
+            return null;
+          });
         } else {
           showNotice(res.error, true);
         }
@@ -233,16 +274,18 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
       showNotice('User password must be at least 6 characters.', true);
       return;
     }
+    const initialPermissions =
+      newUserRole === 'Admin'
+        ? buildPermissionsFromModules(createFullAccessModules())
+        : buildPermissionsFromModules(createNoAccessModules());
+
     setIsCreatingUser(true);
     const res = await createAuthUserApi({
       username: uname,
       displayName: newDisplayName.trim() || uname,
       role: newUserRole,
       password: newUserPassword,
-      permissions: {
-        canWrite: newUserCanWrite,
-        allowedTabs: newUserAllowedTabs,
-      },
+      permissions: initialPermissions,
     });
     setIsCreatingUser(false);
     if (!res.ok) {
@@ -250,13 +293,60 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
       return;
     }
     setTeamUsers((prev) => [...prev, res.user]);
+    selectUserForPermissions(res.user, true);
     setNewUsername('');
     setNewDisplayName('');
     setNewUserRole('Operator');
     setNewUserPassword('');
-    setNewUserCanWrite(true);
-    setNewUserAllowedTabs([]);
-    showNotice(`Created user account "${res.user.username}" (${res.user.role}).`);
+    showNotice(
+      res.user.role === 'Admin'
+        ? `Created Admin account "${res.user.displayName}" with Full Access.`
+        : `User "${res.user.displayName}" created. Now choose page permissions on the right and click Save Permissions.`
+    );
+  };
+
+  const handleToggleModulePermission = (
+    pageId: string,
+    field: keyof ModulePermission,
+    checked: boolean
+  ) => {
+    if (!selectedUser || selectedUser.role === 'Admin') return;
+    setEditingModules((prev) => ({
+      ...prev,
+      [pageId]: applyModulePermissionChange(
+        prev[pageId] || { access: false, read: false, write: false },
+        field,
+        checked
+      ),
+    }));
+    setHasUnsavedPermissionChanges(true);
+  };
+
+  const handleApplyPermissionPreset = (preset: 'full' | 'readonly' | 'none') => {
+    if (!selectedUser || selectedUser.role === 'Admin') return;
+    if (preset === 'full') setEditingModules(createFullAccessModules());
+    else if (preset === 'readonly') setEditingModules(createReadOnlyModules());
+    else setEditingModules(createNoAccessModules());
+    setHasUnsavedPermissionChanges(true);
+  };
+
+  const handleSaveSelectedUserPermissions = async () => {
+    if (!selectedUser || selectedUser.role === 'Admin' || isSavingPermissions) return;
+    const payload = buildPermissionsFromModules(editingModules);
+    setIsSavingPermissions(true);
+    const res = await updateAuthUserPermissionsApi(selectedUser.id, payload);
+    setIsSavingPermissions(false);
+    if (!res.ok) {
+      showNotice(res.error, true);
+      return;
+    }
+    setTeamUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
+    setEditingModules(resolveUserModuleMap(res.user.permissions, res.user.role));
+    setHasUnsavedPermissionChanges(false);
+    setNewlyCreatedBannerUserId(null);
+    showNotice(
+      `Saved page permissions for "${res.user.displayName}" (${summarizeUserPermissions(res.user)}).`
+    );
   };
 
   const handleConfirmDeleteTeamUser = async (userId: string) => {
@@ -266,7 +356,22 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
       showNotice(res.error, true);
       return;
     }
-    setTeamUsers((prev) => prev.filter((u) => u.id !== userId));
+    setTeamUsers((prev) => {
+      const remaining = prev.filter((u) => u.id !== userId);
+      if (selectedUserId === userId) {
+        const nextUser = remaining.find((u) => u.role !== 'Admin') ?? remaining[0] ?? null;
+        if (nextUser) {
+          setSelectedUserId(nextUser.id);
+          setEditingModules(resolveUserModuleMap(nextUser.permissions, nextUser.role));
+        } else {
+          setSelectedUserId(null);
+          setEditingModules(createNoAccessModules());
+        }
+        setHasUnsavedPermissionChanges(false);
+        setNewlyCreatedBannerUserId(null);
+      }
+      return remaining;
+    });
     showNotice('User account removed.');
   };
 
@@ -1177,7 +1282,10 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                 <Shield className="w-4 h-4 text-emerald-600" />
               </div>
               <div className="text-2xl font-bold text-emerald-700 font-mono">
-                {teamUsers.filter((u) => u.permissions?.canWrite !== false).length + 1} <span className="text-xs font-semibold text-slate-500 font-sans">Managed</span>
+                {teamUsers.length > 0
+                  ? teamUsers.filter((u) => u.role === 'Admin' || u.permissions?.canWrite !== false).length
+                  : 1}{' '}
+                <span className="text-xs font-semibold text-slate-500 font-sans">Managed</span>
               </div>
             </div>
 
@@ -1278,44 +1386,8 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="space-y-2 pt-1 border-t border-slate-200">
-                    <div className="text-[11px] font-bold text-slate-800">Access Permissions &amp; Module Restrictions</div>
-                    <div className="flex items-center gap-4 text-xs">
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={newUserCanWrite}
-                          onChange={(e) => setNewUserCanWrite(e.target.checked)}
-                          className="rounded border-slate-300 text-[#0b1b3d] focus:ring-[#0b1b3d]"
-                        />
-                        <span className="font-semibold text-slate-700">Allow Read &amp; Write (Edit / Import / Update)</span>
-                      </label>
-                    </div>
-
-                    <div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto p-2 bg-white border border-slate-200 rounded-sm">
-                        {ALL_OPTIONAL_NAV_TABS.map((tab) => {
-                          const isSelected = newUserAllowedTabs.includes(tab.id);
-                          return (
-                            <label key={tab.id} className="flex items-center gap-1.5 text-[11px] cursor-pointer text-slate-700">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setNewUserAllowedTabs((prev) => [...prev, tab.id]);
-                                  } else {
-                                    setNewUserAllowedTabs((prev) => prev.filter((id) => id !== tab.id));
-                                  }
-                                }}
-                                className="rounded border-slate-300 text-[#0b1b3d]"
-                              />
-                              <span className="truncate">{tab.label}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
+                  <div className="text-[11px] text-slate-500 bg-white border border-slate-200 rounded-sm px-2.5 py-1.5">
+                    Step 1: Create the user here. Right after creating, the user will be selected automatically so you can assign page permissions on the right.
                   </div>
 
                   <div className="pt-1">
@@ -1325,93 +1397,316 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                       className="w-full py-1.5 text-xs font-semibold bg-[#0b1b3d] hover:bg-[#162d59] text-white rounded-sm cursor-pointer disabled:opacity-60 flex items-center justify-center gap-1.5"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
-                      <span>{isCreatingUser ? 'Creating...' : 'Create & Save User'}</span>
+                      <span>{isCreatingUser ? 'Creating...' : 'Create User'}</span>
                     </button>
                   </div>
                 </form>
               )}
 
               {/* User List Directory */}
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-sm overflow-hidden">
-                {isLoadingUsers ? (
-                  <div className="p-4 text-xs text-slate-500 text-center">Loading directory...</div>
-                ) : teamUsers.length === 0 ? (
-                  <div className="p-4 text-xs text-slate-500 text-center">No user accounts found.</div>
-                ) : (
-                  teamUsers.map((u) => {
-                    const isSelf = authUser?.id === u.id;
-                    return (
-                      <div
-                        key={u.id}
-                        className={`p-3 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer hover:bg-slate-50 ${
-                          isSelf ? 'bg-blue-50/50' : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-full bg-[#0b1b3d] text-white font-bold flex items-center justify-center text-xs shrink-0">
-                            {u.displayName.slice(0, 2).toUpperCase()}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
-                              <span>{u.displayName}</span>
-                              <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-semibold rounded-xs">
-                                Active
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {u.username} · <strong className="text-[#0b1b3d]">{u.role}</strong>
-                            </div>
-                            <div className="text-[10px] text-slate-400 mt-0.5">
-                              {u.permissions?.canWrite !== false ? 'Read-Write' : 'Read-Only'} · {u.permissions?.allowedTabs && u.permissions.allowedTabs.length > 0 ? `${u.permissions.allowedTabs.length} Modules` : 'All Modules'}
-                            </div>
-                          </div>
-                        </div>
-
-                        {!isSelf && authUser?.role === 'Admin' && (
-                          confirmDeleteUserId === u.id ? (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmDeleteTeamUser(u.id)}
-                                className="px-2 py-1 text-[10px] font-semibold bg-red-700 text-white rounded-xs"
-                              >
-                                Confirm
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteUserId(null)}
-                                className="px-2 py-1 text-[10px] bg-white border text-slate-700 rounded-xs"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteUserId(u.id)}
-                              className="px-2 py-1 text-[11px] text-red-700 hover:bg-red-50 rounded-xs border border-red-200 shrink-0"
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-700 uppercase tracking-wide flex items-center justify-between">
+                  <span>Select a User to Manage Access</span>
+                  <span className="font-mono text-slate-500">{teamUsers.length}</span>
+                </div>
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-sm overflow-hidden">
+                  {isLoadingUsers ? (
+                    <div className="p-4 text-xs text-slate-500 text-center">Loading directory...</div>
+                  ) : teamUsers.length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500 text-center">No user accounts found.</div>
+                  ) : (
+                    teamUsers.map((u) => {
+                      const isSelf = authUser?.id === u.id;
+                      const isSelected = selectedUserId === u.id;
+                      return (
+                        <div
+                          key={u.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => selectUserForPermissions(u)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              selectUserForPermissions(u);
+                            }
+                          }}
+                          className={`p-3 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer border-l-4 ${
+                            isSelected
+                              ? 'bg-blue-50 border-l-[#0b1b3d]'
+                              : 'border-l-transparent hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-8 h-8 rounded-full font-bold flex items-center justify-center text-xs shrink-0 ${
+                                isSelected ? 'bg-[#0b1b3d] text-white' : 'bg-slate-200 text-slate-800'
+                              }`}
                             >
-                              Remove
-                            </button>
-                          )
-                        )}
-                      </div>
-                    );
-                  })
-                )}
+                              {u.displayName.slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                                <span>{u.displayName}</span>
+                                {isSelected && (
+                                  <span className="px-1.5 py-0.5 bg-[#0b1b3d] text-white text-[10px] font-semibold rounded-xs">
+                                    Selected
+                                  </span>
+                                )}
+                                <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-semibold rounded-xs">
+                                  Active
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {u.username} · <strong className="text-[#0b1b3d]">{u.role}</strong>
+                              </div>
+                              <div className="text-[10px] text-slate-500 mt-0.5 font-medium">
+                                {summarizeUserPermissions(u)}
+                              </div>
+                            </div>
+                          </div>
+
+                          {!isSelf && authUser?.role === 'Admin' && (
+                            confirmDeleteUserId === u.id ? (
+                              <div
+                                className="flex items-center gap-1 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmDeleteTeamUser(u.id)}
+                                  className="px-2 py-1 text-[10px] font-semibold bg-red-700 text-white rounded-xs cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteUserId(null)}
+                                  className="px-2 py-1 text-[10px] bg-white border text-slate-700 rounded-xs cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteUserId(u.id);
+                                }}
+                                className="px-2 py-1 text-[11px] text-red-700 hover:bg-red-50 rounded-xs border border-red-200 shrink-0 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Right Column: Active Session & Granular Page Permission Matrix Table */}
+            {/* Right Column: Selected User Page Permission Manager & Active Session */}
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-sm p-4 space-y-4">
-              <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between gap-2">
+              <div className="border-b border-slate-100 pb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                     <Shield className="w-4 h-4 text-[#0b1b3d]" />
-                    <span>Page List &amp; Read / Write Permission Table</span>
+                    <span>Selected User Page Permissions</span>
                   </h2>
                 </div>
+                {hasUnsavedPermissionChanges && selectedUser?.role !== 'Admin' && (
+                  <span className="px-2 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold rounded-xs">
+                    Unsaved Changes
+                  </span>
+                )}
               </div>
+
+              {/* Selected User Access Assignment Panel (Admin Only) */}
+              {authUser?.role === 'Admin' && (
+                <div className="space-y-3">
+                  {!selectedUser ? (
+                    <div className="p-6 bg-slate-50 border border-dashed border-slate-300 rounded-sm text-center text-xs text-slate-500">
+                      Create or select a user from the User Directory to assign page permissions.
+                    </div>
+                  ) : (
+                    <>
+                      {newlyCreatedBannerUserId === selectedUser.id && (
+                        <div className="p-2.5 bg-blue-50 border border-blue-300 rounded-sm text-xs font-semibold text-blue-900 flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
+                          <span>
+                            Step 2: User &ldquo;{selectedUser.displayName}&rdquo; is created and selected below. Check the pages this user should access and click Save Permissions.
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="bg-slate-50 border border-slate-200 rounded-sm p-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            Editing Permissions For
+                          </div>
+                          <div className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                            <span>{selectedUser.displayName}</span>
+                            <span className="font-mono text-xs font-normal text-slate-500">
+                              ({selectedUser.username})
+                            </span>
+                            <span className="px-1.5 py-0.5 bg-[#0b1b3d] text-white text-[10px] font-semibold rounded-xs">
+                              {selectedUser.role}
+                            </span>
+                          </div>
+                        </div>
+
+                        {selectedUser.role !== 'Admin' ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleApplyPermissionPreset('full')}
+                              className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-xs cursor-pointer"
+                            >
+                              All Read &amp; Write
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyPermissionPreset('readonly')}
+                              className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-blue-50 text-blue-800 border border-blue-300 rounded-xs cursor-pointer"
+                            >
+                              All Read Only
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyPermissionPreset('none')}
+                              className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-red-50 text-red-700 border border-red-200 rounded-xs cursor-pointer"
+                            >
+                              Clear All
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold rounded-xs">
+                            Full Access (Admin)
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="border border-slate-200 rounded-sm overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-[#0b1b3d] text-white font-semibold">
+                            <tr>
+                              <th className="p-2.5 w-12">#</th>
+                              <th className="p-2.5">ERP Page Name &amp; Module</th>
+                              <th className="p-2.5 text-center w-20">Access</th>
+                              <th className="p-2.5 text-center w-20">Read</th>
+                              <th className="p-2.5 text-center w-20">Write</th>
+                              <th className="p-2.5 text-center w-28">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 bg-white">
+                            {PERMISSION_PAGES.map((page, idx) => {
+                              const isLockedAdmin = selectedUser.role === 'Admin';
+                              const perm: ModulePermission = isLockedAdmin
+                                ? { access: true, read: true, write: true }
+                                : editingModules[page.id] || { access: false, read: false, write: false };
+                              const status = getModulePermissionStatus(perm);
+                              return (
+                                <tr key={page.id} className="hover:bg-slate-50">
+                                  <td className="p-2 font-mono text-slate-400">
+                                    {String(idx + 1).padStart(2, '0')}
+                                  </td>
+                                  <td className="p-2 font-medium text-slate-800">{page.label}</td>
+                                  <td className="p-2 text-center">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`${page.label} Access`}
+                                      checked={perm.access}
+                                      disabled={isLockedAdmin}
+                                      onChange={(e) =>
+                                        handleToggleModulePermission(page.id, 'access', e.target.checked)
+                                      }
+                                      className="rounded border-slate-300 text-[#0b1b3d] focus:ring-[#0b1b3d] cursor-pointer disabled:opacity-60"
+                                    />
+                                  </td>
+                                  <td className="p-2 text-center">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`${page.label} Read`}
+                                      checked={perm.read}
+                                      disabled={isLockedAdmin}
+                                      onChange={(e) =>
+                                        handleToggleModulePermission(page.id, 'read', e.target.checked)
+                                      }
+                                      className="rounded border-slate-300 text-[#0b1b3d] focus:ring-[#0b1b3d] cursor-pointer disabled:opacity-60"
+                                    />
+                                  </td>
+                                  <td className="p-2 text-center">
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`${page.label} Write`}
+                                      checked={perm.write}
+                                      disabled={isLockedAdmin}
+                                      onChange={(e) =>
+                                        handleToggleModulePermission(page.id, 'write', e.target.checked)
+                                      }
+                                      className="rounded border-slate-300 text-[#0b1b3d] focus:ring-[#0b1b3d] cursor-pointer disabled:opacity-60"
+                                    />
+                                  </td>
+                                  <td className="p-2 text-center">
+                                    {status === 'read_write' ? (
+                                      <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold rounded-xs whitespace-nowrap">
+                                        Read &amp; Write
+                                      </span>
+                                    ) : status === 'read_only' ? (
+                                      <span className="px-2 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold rounded-xs whitespace-nowrap">
+                                        Read Only
+                                      </span>
+                                    ) : (
+                                      <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold rounded-xs whitespace-nowrap">
+                                        No Access
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            <tr className="bg-slate-50/70">
+                              <td className="p-2 font-mono text-slate-400">11</td>
+                              <td className="p-2 font-medium text-slate-600">Dashboard &amp; App Setting (Account)</td>
+                              <td className="p-2 text-center text-slate-400">✓</td>
+                              <td className="p-2 text-center text-slate-400">✓</td>
+                              <td className="p-2 text-center text-slate-400">—</td>
+                              <td className="p-2 text-center">
+                                <span className="px-2 py-0.5 bg-slate-200 text-slate-700 text-[10px] font-semibold rounded-xs whitespace-nowrap">
+                                  Always On
+                                </span>
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {selectedUser.role !== 'Admin' && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="text-[11px] text-slate-500">
+                            Changes apply to <strong>{selectedUser.displayName}</strong> on login or page refresh.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleSaveSelectedUserPermissions}
+                            disabled={isSavingPermissions || !hasUnsavedPermissionChanges}
+                            className="px-4 py-1.5 text-xs font-bold bg-[#0b1b3d] hover:bg-[#162d59] text-white rounded-sm cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>
+                              {isSavingPermissions
+                                ? 'Saving...'
+                                : `Save Permissions for ${selectedUser.displayName}`}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* Active Session Card */}
               <div className="bg-slate-50 border border-slate-200 rounded-sm p-3 space-y-2">
@@ -1443,7 +1738,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                     <div>
                       <div className="text-[10px] text-slate-500">Permissions</div>
                       <div className="font-semibold text-emerald-700">
-                        {authUser.role === 'Admin' ? 'Full Access' : authUser.permissions?.canWrite !== false ? 'Read-Write' : 'Read-Only'}
+                        {summarizeUserPermissions(authUser)}
                       </div>
                     </div>
                   </div>
@@ -1487,50 +1782,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                   {isUpdatingPassword ? 'Updating...' : 'Update Password'}
                 </button>
               </form>
-
-              {/* Reference RBAC Matrix Table */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-                  <span>Module Permission Matrix</span>
-                </div>
-
-                <div className="border border-slate-200 rounded-sm overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#0b1b3d] text-white font-semibold">
-                      <tr>
-                        <th className="p-2.5 w-12">#</th>
-                        <th className="p-2.5">ERP Page Name &amp; Module</th>
-                        <th className="p-2.5 text-center w-20">Access</th>
-                        <th className="p-2.5 text-center w-20">Read</th>
-                        <th className="p-2.5 text-center w-20">Write</th>
-                        <th className="p-2.5 text-center w-28">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {ALL_OPTIONAL_NAV_TABS.map((tab, idx) => (
-                        <tr key={tab.id} className="hover:bg-slate-50">
-                          <td className="p-2.5 font-mono text-slate-400">0{idx + 1}</td>
-                          <td className="p-2.5 font-medium text-slate-800">{tab.label}</td>
-                          <td className="p-2.5 text-center">
-                            <input type="checkbox" defaultChecked className="rounded border-slate-300 text-[#0b1b3d]" />
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <input type="checkbox" defaultChecked className="rounded border-slate-300 text-[#0b1b3d]" />
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <input type="checkbox" defaultChecked className="rounded border-slate-300 text-[#0b1b3d]" />
-                          </td>
-                          <td className="p-2.5 text-center">
-                            <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold rounded-xs">
-                              Read &amp; Write
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             </div>
           </div>
         </div>

@@ -33,6 +33,7 @@ import {
   fetchAuthStatus,
   verifySessionApi,
   setApiAuthToken,
+  getApiAuthToken,
   logoutSessionApi,
   fetchSqlHealth,
   initSqlConnection,
@@ -84,6 +85,10 @@ import {
   getTabFromPathname,
   normalizeRoutePathname,
 } from './utils/appRoutes';
+import {
+  canUserAccessTab,
+  canUserWriteTab,
+} from './utils/userPermissions';
 import { UploadCloud, FileSpreadsheet, PlusCircle } from 'lucide-react';
 
 export default function App() {
@@ -230,6 +235,13 @@ export default function App() {
         const refreshedStatus = await fetchAuthStatus();
         if (!cancelled && refreshedStatus) setAuthStatus(refreshedStatus);
         return;
+      }
+      if (sessionCheck.ok && sessionCheck.user) {
+        const activeToken = getApiAuthToken();
+        setAuthUser(sessionCheck.user);
+        if (activeToken) {
+          saveAuthSession(activeToken, sessionCheck.user);
+        }
       }
 
       const remoteLayouts = await fetchTableLayoutsFromServer();
@@ -436,14 +448,12 @@ export default function App() {
     });
   };
 
-  const isReadOnly = authUser?.role !== 'Admin' && authUser?.permissions?.canWrite === false;
+  const isReadOnly = authUser ? !canUserWriteTab(authUser, activeTab) : false;
 
   useEffect(() => {
-    if (authUser && authUser.role !== 'Admin' && authUser.permissions?.allowedTabs && authUser.permissions.allowedTabs.length > 0) {
-      const allowed = new Set([...authUser.permissions.allowedTabs, 'App Setting', 'Dashboard']);
-      if (!allowed.has(activeTab)) {
-        setActiveTab(authUser.permissions.allowedTabs[0] || 'Dashboard');
-      }
+    if (authUser && !canUserAccessTab(authUser, activeTab)) {
+      const firstAllowed = authUser.permissions?.allowedTabs?.find((t) => canUserAccessTab(authUser, t));
+      setActiveTab(firstAllowed || 'Dashboard');
     }
   }, [authUser, activeTab]);
 
