@@ -27,9 +27,10 @@ export const PERMISSION_PAGES: PermissionPageDefinition[] = [
   { id: 'Excel Upload', label: 'Excel Import / Upload' },
   { id: 'Commercial Doc Reader', label: 'Commercial Doc Reader' },
   { id: 'Mass Balance', label: 'Mass Balance' },
+  { id: 'App Setting', label: 'App Setting' },
 ];
 
-export const ALWAYS_ALLOWED_TABS = new Set<string>(['Dashboard', 'App Setting']);
+export const ALWAYS_ALLOWED_TABS = new Set<string>(['Dashboard']);
 const VALID_PERMISSION_PAGE_IDS = new Set<string>(PERMISSION_PAGES.map((p) => p.id));
 
 export function normalizePermissionTabId(tabId: string): string {

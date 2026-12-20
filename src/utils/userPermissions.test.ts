@@ -57,7 +57,7 @@ describe('userPermissions', () => {
     );
     assert.equal(
       canUserAccessTab({ role: 'Operator', permissions: noAccess }, 'App Setting'),
-      true
+      false
     );
 
     const legacy = sanitizeUserPermissions({ canWrite: true, allowedTabs: [] });
@@ -85,7 +85,13 @@ describe('userPermissions', () => {
     assert.equal(canUserWriteTab(operator, 'Commercial Follow-up'), true);
     assert.equal(canUserAccessTab(operator, 'Mass Balance'), false);
     assert.equal(canUserWriteTab(operator, 'Mass Balance'), false);
+    assert.equal(canUserAccessTab(operator, 'App Setting'), false);
     assert.equal(summarizeUserPermissions(operator), '2 Pages · 1 Write');
+
+    modules['App Setting'] = { visible: true, access: true, read: true, write: false };
+    const withSettings = buildPermissionsFromModules(modules);
+    assert.equal(canUserAccessTab({ role: 'Operator', permissions: withSettings }, 'App Setting'), true);
+    assert.equal(canUserWriteTab({ role: 'Operator', permissions: withSettings }, 'App Setting'), false);
   });
 
   it('keeps Admin users with full access regardless of stored module map', () => {

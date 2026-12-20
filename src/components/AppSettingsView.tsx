@@ -1708,8 +1708,10 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                               );
                             })}
                             <tr className="bg-slate-50/70">
-                              <td className="p-2 font-mono text-slate-400">11</td>
-                              <td className="p-2 font-medium text-slate-600">Dashboard &amp; App Setting (Account)</td>
+                              <td className="p-2 font-mono text-slate-400">
+                                {String(PERMISSION_PAGES.length + 1).padStart(2, '0')}
+                              </td>
+                              <td className="p-2 font-medium text-slate-600">Dashboard (Home)</td>
                               <td className="p-2 text-center">
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200/80 text-slate-700 text-[10px] font-semibold rounded-xs whitespace-nowrap">
                                   <Eye className="w-3 h-3 shrink-0" />
