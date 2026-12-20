@@ -1578,13 +1578,18 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                               onClick={() => handleApplyPermissionPreset('none')}
                               className="px-2 py-1 text-[11px] font-semibold bg-white hover:bg-red-50 text-red-700 border border-red-200 rounded-xs cursor-pointer"
                             >
-                              Clear All
+                              Hide All
                             </button>
                           </div>
                         ) : (
-                          <span className="px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold rounded-xs">
-                            Full Access (Admin)
-                          </span>
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span className="px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold rounded-xs">
+                              Full Access (Admin)
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              Select an Operator or Manager to change View / Hide.
+                            </span>
+                          </div>
                         )}
                       </div>
 
@@ -1592,11 +1597,12 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                         <table className="w-full text-left text-xs">
                           <thead className="bg-[#0b1b3d] text-white font-semibold">
                             <tr>
-                              <th className="p-2.5 w-12">#</th>
+                              <th className="p-2.5 w-10">#</th>
                               <th className="p-2.5">ERP Page Name &amp; Module</th>
-                              <th className="p-2.5 text-center w-20">Access</th>
-                              <th className="p-2.5 text-center w-20">Read</th>
-                              <th className="p-2.5 text-center w-20">Write</th>
+                              <th className="p-2.5 text-center w-28">View / Hide</th>
+                              <th className="p-2.5 text-center w-16">Access</th>
+                              <th className="p-2.5 text-center w-16">Read</th>
+                              <th className="p-2.5 text-center w-16">Write</th>
                               <th className="p-2.5 text-center w-28">Status</th>
                             </tr>
                           </thead>
@@ -1604,8 +1610,14 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                             {PERMISSION_PAGES.map((page, idx) => {
                               const isLockedAdmin = selectedUser.role === 'Admin';
                               const perm: ModulePermission = isLockedAdmin
-                                ? { access: true, read: true, write: true }
-                                : editingModules[page.id] || { access: false, read: false, write: false };
+                                ? { visible: true, access: true, read: true, write: true }
+                                : editingModules[page.id] || {
+                                    visible: false,
+                                    access: false,
+                                    read: false,
+                                    write: false,
+                                  };
+                              const isVisible = perm.visible !== false && perm.access && perm.read;
                               const status = getModulePermissionStatus(perm);
                               return (
                                 <tr key={page.id} className="hover:bg-slate-50">
@@ -1613,6 +1625,34 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                                     {String(idx + 1).padStart(2, '0')}
                                   </td>
                                   <td className="p-2 font-medium text-slate-800">{page.label}</td>
+                                  <td className="p-2 text-center">
+                                    <button
+                                      type="button"
+                                      disabled={isLockedAdmin}
+                                      aria-label={`${page.label} ${isVisible ? 'Visible - click to Hide' : 'Hidden - click to View'}`}
+                                      aria-pressed={isVisible}
+                                      onClick={() =>
+                                        handleToggleModulePermission(page.id, 'visible', !isVisible)
+                                      }
+                                      className={`inline-flex items-center justify-center gap-1 min-w-[76px] px-2 py-0.5 rounded-xs border text-[11px] font-semibold transition-colors ${
+                                        isVisible
+                                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                          : 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                                      } ${isLockedAdmin ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
+                                    >
+                                      {isVisible ? (
+                                        <>
+                                          <Eye className="w-3 h-3 shrink-0" />
+                                          <span>View</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <EyeOff className="w-3 h-3 shrink-0" />
+                                          <span>Hidden</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  </td>
                                   <td className="p-2 text-center">
                                     <input
                                       type="checkbox"
@@ -1660,7 +1700,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                                       </span>
                                     ) : (
                                       <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold rounded-xs whitespace-nowrap">
-                                        No Access
+                                        Hidden
                                       </span>
                                     )}
                                   </td>
@@ -1670,6 +1710,12 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                             <tr className="bg-slate-50/70">
                               <td className="p-2 font-mono text-slate-400">11</td>
                               <td className="p-2 font-medium text-slate-600">Dashboard &amp; App Setting (Account)</td>
+                              <td className="p-2 text-center">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-slate-200/80 text-slate-700 text-[10px] font-semibold rounded-xs whitespace-nowrap">
+                                  <Eye className="w-3 h-3 shrink-0" />
+                                  <span>Always View</span>
+                                </span>
+                              </td>
                               <td className="p-2 text-center text-slate-400">✓</td>
                               <td className="p-2 text-center text-slate-400">✓</td>
                               <td className="p-2 text-center text-slate-400">—</td>

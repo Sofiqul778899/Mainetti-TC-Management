@@ -15,22 +15,28 @@ import {
 } from './userPermissions.ts';
 
 describe('userPermissions', () => {
-  it('enforces access/read/write hierarchy on checkbox toggles', () => {
-    const initial = { access: false, read: false, write: false };
+  it('enforces visible/access/read/write hierarchy on checkbox and toggle changes', () => {
+    const initial = { visible: false, access: false, read: false, write: false };
+    const shown = applyModulePermissionChange(initial, 'visible', true);
+    assert.deepEqual(shown, { visible: true, access: true, read: true, write: false });
+
     const withWrite = applyModulePermissionChange(initial, 'write', true);
-    assert.deepEqual(withWrite, { access: true, read: true, write: true });
+    assert.deepEqual(withWrite, { visible: true, access: true, read: true, write: true });
+
+    const hiddenFromWrite = applyModulePermissionChange(withWrite, 'visible', false);
+    assert.deepEqual(hiddenFromWrite, { visible: false, access: false, read: false, write: false });
 
     const withoutWrite = applyModulePermissionChange(withWrite, 'write', false);
-    assert.deepEqual(withoutWrite, { access: true, read: true, write: false });
+    assert.deepEqual(withoutWrite, { visible: true, access: true, read: true, write: false });
 
     const withoutRead = applyModulePermissionChange(withWrite, 'read', false);
-    assert.deepEqual(withoutRead, { access: false, read: false, write: false });
+    assert.deepEqual(withoutRead, { visible: false, access: false, read: false, write: false });
 
     const withAccess = applyModulePermissionChange(initial, 'access', true);
-    assert.deepEqual(withAccess, { access: true, read: true, write: false });
+    assert.deepEqual(withAccess, { visible: true, access: true, read: true, write: false });
 
     const withoutAccess = applyModulePermissionChange(withWrite, 'access', false);
-    assert.deepEqual(withoutAccess, { access: false, read: false, write: false });
+    assert.deepEqual(withoutAccess, { visible: false, access: false, read: false, write: false });
   });
 
   it('distinguishes explicit no-access from legacy empty allowedTabs', () => {
@@ -62,10 +68,11 @@ describe('userPermissions', () => {
     );
   });
 
-  it('supports mixed per-page access, read-only, and write permissions', () => {
+  it('supports mixed per-page visible/hide, read-only, and write permissions', () => {
     const modules = createNoAccessModules();
-    modules['TC Master'] = { access: true, read: true, write: false };
-    modules['Commercial Follow-up'] = { access: true, read: true, write: true };
+    modules['TC Master'] = { visible: true, access: true, read: true, write: false };
+    modules['Commercial Follow-up'] = { visible: true, access: true, read: true, write: true };
+    modules['Mass Balance'] = { visible: false, access: true, read: true, write: true };
     const perms = buildPermissionsFromModules(modules);
 
     assert.equal(perms.canWrite, true);
@@ -77,6 +84,7 @@ describe('userPermissions', () => {
     assert.equal(canUserAccessTab(operator, 'Commercial Follow-up'), true);
     assert.equal(canUserWriteTab(operator, 'Commercial Follow-up'), true);
     assert.equal(canUserAccessTab(operator, 'Mass Balance'), false);
+    assert.equal(canUserWriteTab(operator, 'Mass Balance'), false);
     assert.equal(summarizeUserPermissions(operator), '2 Pages · 1 Write');
   });
 
@@ -100,6 +108,7 @@ describe('userPermissions', () => {
     const full = buildPermissionsFromModules(createFullAccessModules());
     assert.equal(full.canWrite, true);
     assert.deepEqual(resolveUserModuleMap(full, 'Operator')['Document'], {
+      visible: true,
       access: true,
       read: true,
       write: true,

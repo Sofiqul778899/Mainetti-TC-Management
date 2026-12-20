@@ -1,4 +1,5 @@
 export interface ModulePermission {
+  visible?: boolean;
   access: boolean;
   read: boolean;
   write: boolean;
@@ -37,24 +38,28 @@ export function normalizePermissionTabId(tabId: string): string {
 
 export function sanitizeModulePermission(raw: unknown): ModulePermission {
   if (!raw || typeof raw !== 'object') {
-    return { access: false, read: false, write: false };
+    return { visible: false, access: false, read: false, write: false };
   }
   const obj = raw as Record<string, unknown>;
-  let access = Boolean(obj.access);
-  let read = Boolean(obj.read);
+  const hasVisibleFlag = typeof obj.visible === 'boolean';
+  const visible = hasVisibleFlag ? Boolean(obj.visible) : true;
+  const access = Boolean(obj.access);
+  const read = Boolean(obj.read);
   const write = Boolean(obj.write);
 
-  // Enforce hierarchy: write => read => access
+  // If explicitly hidden, revoke access/read/write
+  if (hasVisibleFlag && !visible) {
+    return { visible: false, access: false, read: false, write: false };
+  }
+
+  // Enforce hierarchy: write => read => access => visible
   if (write) {
-    return { access: true, read: true, write: true };
+    return { visible: true, access: true, read: true, write: true };
   }
-  if (!access) {
-    return { access: false, read: false, write: false };
+  if (!access || !read) {
+    return { visible: false, access: false, read: false, write: false };
   }
-  if (!read) {
-    return { access: false, read: false, write: false };
-  }
-  return { access, read, write: false };
+  return { visible: true, access: true, read: true, write: false };
 }
 
 export function applyModulePermissionChange(
@@ -62,23 +67,33 @@ export function applyModulePermissionChange(
   field: keyof ModulePermission,
   checked: boolean
 ): ModulePermission {
+  if (field === 'visible') {
+    return checked
+      ? { visible: true, access: true, read: true, write: current.write }
+      : { visible: false, access: false, read: false, write: false };
+  }
   if (field === 'access') {
-    return checked ? { access: true, read: true, write: current.write } : { access: false, read: false, write: false };
+    return checked
+      ? { visible: true, access: true, read: true, write: current.write }
+      : { visible: false, access: false, read: false, write: false };
   }
   if (field === 'read') {
-    return checked ? { access: true, read: true, write: current.write } : { access: false, read: false, write: false };
+    return checked
+      ? { visible: true, access: true, read: true, write: current.write }
+      : { visible: false, access: false, read: false, write: false };
   }
   // field === 'write'
   if (checked) {
-    return { access: true, read: true, write: true };
+    return { visible: true, access: true, read: true, write: true };
   }
-  return { access: current.access || current.read, read: current.access || current.read, write: false };
+  const keepVisible = Boolean(current.access || current.read || current.visible);
+  return { visible: keepVisible, access: keepVisible, read: keepVisible, write: false };
 }
 
 export function createNoAccessModules(): Record<string, ModulePermission> {
   const modules: Record<string, ModulePermission> = {};
   for (const page of PERMISSION_PAGES) {
-    modules[page.id] = { access: false, read: false, write: false };
+    modules[page.id] = { visible: false, access: false, read: false, write: false };
   }
   return modules;
 }
@@ -86,7 +101,7 @@ export function createNoAccessModules(): Record<string, ModulePermission> {
 export function createReadOnlyModules(): Record<string, ModulePermission> {
   const modules: Record<string, ModulePermission> = {};
   for (const page of PERMISSION_PAGES) {
-    modules[page.id] = { access: true, read: true, write: false };
+    modules[page.id] = { visible: true, access: true, read: true, write: false };
   }
   return modules;
 }
@@ -94,7 +109,7 @@ export function createReadOnlyModules(): Record<string, ModulePermission> {
 export function createFullAccessModules(): Record<string, ModulePermission> {
   const modules: Record<string, ModulePermission> = {};
   for (const page of PERMISSION_PAGES) {
-    modules[page.id] = { access: true, read: true, write: true };
+    modules[page.id] = { visible: true, access: true, read: true, write: true };
   }
   return modules;
 }
@@ -149,8 +164,8 @@ export function resolveUserModuleMap(
   for (const page of PERMISSION_PAGES) {
     const allow = !hasExplicitTabs || legacyAllowed.has(page.id);
     resolved[page.id] = allow
-      ? { access: true, read: true, write: canWrite }
-      : { access: false, read: false, write: false };
+      ? { visible: true, access: true, read: true, write: canWrite }
+      : { visible: false, access: false, read: false, write: false };
   }
   return resolved;
 }
@@ -210,7 +225,7 @@ export function canUserAccessTab(
 
   const moduleMap = resolveUserModuleMap(user.permissions, user.role);
   const perm = moduleMap[normalized];
-  return Boolean(perm?.access && perm?.read);
+  return Boolean(perm?.visible !== false && perm?.access && perm?.read);
 }
 
 export function canUserWriteTab(
@@ -225,11 +240,11 @@ export function canUserWriteTab(
   }
   const moduleMap = resolveUserModuleMap(user.permissions, user.role);
   const perm = moduleMap[normalized];
-  return Boolean(perm?.access && perm?.read && perm?.write);
+  return Boolean(perm?.visible !== false && perm?.access && perm?.read && perm?.write);
 }
 
 export function getModulePermissionStatus(perm: ModulePermission): 'read_write' | 'read_only' | 'no_access' {
-  if (!perm.access || !perm.read) return 'no_access';
+  if (perm.visible === false || !perm.access || !perm.read) return 'no_access';
   return perm.write ? 'read_write' : 'read_only';
 }
 
