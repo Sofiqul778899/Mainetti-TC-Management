@@ -329,7 +329,8 @@ html[data-radius-style="rounded"] #app-shell-root .rounded-xs {
 
   /* Ensure printable sheet is visible and fills A4 */
   #printable-challan-sheet,
-  #printable-declaration-sheet {
+  #printable-declaration-sheet,
+  #printable-sample-invoice-sheet {
     display: flex !important;
     position: absolute !important;
     top: 0 !important;
@@ -348,7 +349,8 @@ html[data-radius-style="rounded"] #app-shell-root .rounded-xs {
 
   /* Make form inputs inside printable sheets render clean plain text without borders */
   #printable-challan-sheet input,
-  #printable-declaration-sheet input {
+  #printable-declaration-sheet input,
+  #printable-sample-invoice-sheet input {
     border: none !important;
     background: transparent !important;
     outline: none !important;

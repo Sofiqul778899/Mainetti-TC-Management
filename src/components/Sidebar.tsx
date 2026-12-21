@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Layers,
   LayoutDashboard,
@@ -16,6 +16,10 @@ import {
   Scale,
   Headphones,
   Settings,
+  Users,
+  ClipboardList,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import type { UploadedFileInfo } from '../types/tc';
 import type { AuthUser } from '../utils/sqlApiClient';
@@ -61,6 +65,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   hiddenNavTabs = [],
   authUser,
 }) => {
+  const [isSampleGroupCollapsed, setIsSampleGroupCollapsed] = useState<boolean>(() => {
+    if (typeof localStorage === 'undefined') return false;
+    try {
+      return localStorage.getItem('MAINETTI_SAMPLE_MENU_COLLAPSED_V1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleSampleGroup = () => {
+    setIsSampleGroupCollapsed((prev) => {
+      const next = !prev;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('MAINETTI_SAMPLE_MENU_COLLAPSED_V1', next ? '1' : '0');
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return next;
+    });
+  };
+
   const navItems = [
     {
       id: 'Dashboard',
@@ -293,6 +320,80 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               );
             })}
+
+            {/* Sample Delivery Menu Group */}
+            {(() => {
+              const sampleItems = [
+                { id: 'Sample Customers', label: 'Customers', icon: Users },
+                { id: 'Sample Invoice', label: 'Sample Invoice', icon: FileText },
+                { id: 'Sample Register', label: 'Register', icon: ClipboardList },
+              ].filter((item) => {
+                if (hiddenNavTabs.includes(item.id)) return false;
+                if (authUser && !canUserAccessTab(authUser, item.id)) return false;
+                return true;
+              });
+
+              if (sampleItems.length === 0) return null;
+
+              return (
+                <div className="pt-3 mt-2 border-t space-y-1" style={{ borderColor: 'var(--app-sidebar-border)' }}>
+                  <button
+                    type="button"
+                    onClick={handleToggleSampleGroup}
+                    aria-expanded={!isSampleGroupCollapsed}
+                    style={{ color: 'var(--app-sidebar-muted)' }}
+                    className="w-full flex items-center justify-between px-3 py-1 text-[10px] font-bold font-mono uppercase tracking-wider hover:text-white rounded-sm hover:bg-white/5 transition-colors cursor-pointer"
+                    title={isSampleGroupCollapsed ? 'Show Sample Delivery menu' : 'Hide Sample Delivery menu'}
+                  >
+                    <span>Sample Delivery</span>
+                    {isSampleGroupCollapsed ? (
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+                  {!isSampleGroupCollapsed &&
+                    sampleItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectTab(item.id);
+                            if (onCloseMobile) onCloseMobile();
+                          }}
+                          style={
+                            isActive
+                              ? {
+                                  backgroundColor: 'var(--app-sidebar-active-bg)',
+                                  color: 'var(--app-sidebar-active-fg)',
+                                  borderLeftColor: 'var(--app-accent)',
+                                }
+                              : {
+                                  color: 'var(--app-sidebar-text)',
+                                }
+                          }
+                          className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded-sm transition-all cursor-pointer ${
+                            isActive ? 'font-semibold border-l-4 shadow-xs' : 'hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon
+                              style={{
+                                color: isActive ? 'var(--app-sidebar-active-fg)' : 'var(--app-sidebar-muted)',
+                              }}
+                              className="w-4 h-4 shrink-0"
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Bottom System Status & Actions */}

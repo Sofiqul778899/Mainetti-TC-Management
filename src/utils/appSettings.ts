@@ -23,6 +23,9 @@ export const ALL_OPTIONAL_NAV_TABS: Array<{ id: string; label: string }> = [
   { id: 'Excel Upload', label: 'Excel Import / Upload' },
   { id: 'Commercial Doc Reader', label: 'Commercial Doc Reader' },
   { id: 'Mass Balance', label: 'Mass Balance' },
+  { id: 'Sample Customers', label: 'Sample Delivery: Customers' },
+  { id: 'Sample Invoice', label: 'Sample Delivery: Sample Invoice' },
+  { id: 'Sample Register', label: 'Sample Delivery: Register' },
 ];
 
 export const VALID_STARTUP_TABS = [

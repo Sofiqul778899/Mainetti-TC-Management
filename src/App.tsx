@@ -19,6 +19,10 @@ import { CommercialDocReaderView } from './components/CommercialDocReaderView';
 import { DeclarationView } from './components/DeclarationView';
 import { MassBalancePage } from './components/MassBalancePage';
 import { AppSettingsView } from './components/AppSettingsView';
+import { SampleCustomersView } from './components/SampleCustomersView';
+import { SampleInvoiceView } from './components/SampleInvoiceView';
+import { SampleInvoicePrintView } from './components/SampleInvoicePrintView';
+import { SampleRegisterView } from './components/SampleRegisterView';
 import { LoginView } from './components/LoginView';
 import { SqlServerModal } from './components/SqlServerModal';
 import {
@@ -134,6 +138,7 @@ export default function App() {
   }, [activeAppearance]);
 
   const [selectedPi, setSelectedPi] = useState<PIData | null>(null);
+  const [selectedSampleInvoiceId, setSelectedSampleInvoiceId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const routeTab = getTabFromPathname(window.location.pathname);
@@ -1019,7 +1024,12 @@ export default function App() {
       {/* Left Sidebar Navigation */}
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          if (tab === 'Sample Invoice') {
+            setSelectedSampleInvoiceId(null);
+          }
+          setActiveTab(tab);
+        }}
         filteredCount={filteredData.length}
         totalCount={piList.length}
         overdueCount={stats.overdue}
@@ -1217,6 +1227,54 @@ export default function App() {
               authUser={authUser}
               onSignOut={handleSignOut}
               onResetAllTableLayouts={handleResetAllTableLayouts}
+            />
+          ) : activeTab === 'Sample Customers' ? (
+            <SampleCustomersView
+              isReadOnly={isReadOnly}
+              authUser={authUser}
+            />
+          ) : activeTab === 'Sample Invoice' ? (
+            <SampleInvoiceView
+              isReadOnly={isReadOnly}
+              authUser={authUser}
+              selectedInvoiceId={selectedSampleInvoiceId}
+              onClearSelectedInvoice={() => setSelectedSampleInvoiceId(null)}
+              onNavigateToCustomers={() => setActiveTab('Sample Customers')}
+              onPrintInvoice={(invoiceId) => {
+                setSelectedSampleInvoiceId(invoiceId);
+                setActiveTab('Sample Invoice Print');
+              }}
+              onOpenRegister={() => setActiveTab('Sample Register')}
+            />
+          ) : activeTab === 'Sample Invoice Print' ? (
+            <SampleInvoicePrintView
+              selectedInvoiceId={selectedSampleInvoiceId}
+              onSelectInvoice={(invoiceId) => setSelectedSampleInvoiceId(invoiceId)}
+              onEditInvoice={(invoiceId) => {
+                setSelectedSampleInvoiceId(invoiceId);
+                setActiveTab('Sample Invoice');
+              }}
+              onOpenRegister={() => setActiveTab('Sample Register')}
+              onCreateInvoice={() => {
+                setSelectedSampleInvoiceId(null);
+                setActiveTab('Sample Invoice');
+              }}
+            />
+          ) : activeTab === 'Sample Register' ? (
+            <SampleRegisterView
+              isReadOnly={isReadOnly}
+              onCreateInvoice={() => {
+                setSelectedSampleInvoiceId(null);
+                setActiveTab('Sample Invoice');
+              }}
+              onEditInvoice={(invoiceId) => {
+                setSelectedSampleInvoiceId(invoiceId);
+                setActiveTab('Sample Invoice');
+              }}
+              onPrintInvoice={(invoiceId) => {
+                setSelectedSampleInvoiceId(invoiceId);
+                setActiveTab('Sample Invoice Print');
+              }}
             />
           ) : piList.length === 0 ? (
             /* Empty State when no data has been uploaded yet */

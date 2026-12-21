@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALL_OPTIONAL_NAV_TABS,
   DEFAULT_APP_SETTINGS,
   normalizeAppSettings,
   resolveInitialTab,
@@ -78,4 +79,21 @@ test('buildFullBackupPayload and parseBackupPayload round-trip cleanly and rejec
   const wrongVersion = parseBackupPayload(JSON.stringify({ version: 99, piData: [] }));
   assert.equal(wrongVersion.ok, false);
 });
+
+test('Sample Delivery tabs are hideable through ALL_OPTIONAL_NAV_TABS and hiddenNavTabs', () => {
+  const ids = ALL_OPTIONAL_NAV_TABS.map((t) => t.id);
+  assert.ok(ids.includes('Sample Customers'));
+  assert.ok(ids.includes('Sample Invoice'));
+  assert.ok(ids.includes('Sample Register'));
+
+  const normalized = normalizeAppSettings({
+    hiddenNavTabs: ['Sample Customers', 'Sample Invoice', 'Sample Register', 'Dashboard'],
+  });
+  assert.deepEqual(normalized.hiddenNavTabs, [
+    'Sample Customers',
+    'Sample Invoice',
+    'Sample Register',
+  ]);
+});
+
 

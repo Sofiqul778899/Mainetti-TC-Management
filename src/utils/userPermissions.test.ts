@@ -120,4 +120,21 @@ describe('userPermissions', () => {
       write: true,
     });
   });
+
+  it('derives Sample Invoice Print access from Sample Invoice or Sample Register permissions', () => {
+    const noAccess = buildPermissionsFromModules(createNoAccessModules());
+    assert.equal(canUserAccessTab({ role: 'Operator', permissions: noAccess }, 'Sample Invoice Print'), false);
+
+    const invoiceOnly = createNoAccessModules();
+    invoiceOnly['Sample Invoice'] = { visible: true, access: true, read: true, write: false };
+    const invoiceOnlyUser = { role: 'Operator' as const, permissions: buildPermissionsFromModules(invoiceOnly) };
+    assert.equal(canUserAccessTab(invoiceOnlyUser, 'Sample Invoice Print'), true);
+    assert.equal(canUserWriteTab(invoiceOnlyUser, 'Sample Invoice Print'), false);
+
+    const registerWrite = createNoAccessModules();
+    registerWrite['Sample Register'] = { visible: true, access: true, read: true, write: true };
+    const registerUser = { role: 'Operator' as const, permissions: buildPermissionsFromModules(registerWrite) };
+    assert.equal(canUserAccessTab(registerUser, 'Sample Invoice Print'), true);
+    assert.equal(canUserWriteTab(registerUser, 'Sample Invoice Print'), true);
+  });
 });

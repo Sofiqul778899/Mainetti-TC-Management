@@ -28,6 +28,9 @@ export const PERMISSION_PAGES: PermissionPageDefinition[] = [
   { id: 'Commercial Doc Reader', label: 'Commercial Doc Reader' },
   { id: 'Mass Balance', label: 'Mass Balance' },
   { id: 'App Setting', label: 'App Setting' },
+  { id: 'Sample Customers', label: 'Sample Delivery: Customers' },
+  { id: 'Sample Invoice', label: 'Sample Delivery: Sample Invoice' },
+  { id: 'Sample Register', label: 'Sample Delivery: Register' },
 ];
 
 export const ALWAYS_ALLOWED_TABS = new Set<string>(['Dashboard']);
@@ -221,6 +224,9 @@ export function canUserAccessTab(
   if (!user) return false;
   if (user.role === 'Admin') return true;
   const normalized = normalizePermissionTabId(tabId);
+  if (normalized === 'Sample Invoice Print') {
+    return canUserAccessTab(user, 'Sample Invoice') || canUserAccessTab(user, 'Sample Register');
+  }
   if (ALWAYS_ALLOWED_TABS.has(normalized)) return true;
   if (!VALID_PERMISSION_PAGE_IDS.has(normalized)) return true;
 
@@ -236,6 +242,9 @@ export function canUserWriteTab(
   if (!user) return false;
   if (user.role === 'Admin') return true;
   const normalized = normalizePermissionTabId(tabId);
+  if (normalized === 'Sample Invoice Print') {
+    return canUserWriteTab(user, 'Sample Invoice') || canUserWriteTab(user, 'Sample Register');
+  }
   if (!VALID_PERMISSION_PAGE_IDS.has(normalized)) {
     return user.permissions?.canWrite !== false;
   }

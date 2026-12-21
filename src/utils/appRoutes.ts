@@ -72,6 +72,30 @@ export const APP_ROUTES: AppRouteDefinition[] = [
     label: 'App Setting',
     aliases: ['/app-settings', '/settings'],
   },
+  {
+    tabId: 'Sample Customers',
+    path: '/sample-customers',
+    label: 'Sample Customers',
+    aliases: ['/sample-delivery/customers'],
+  },
+  {
+    tabId: 'Sample Invoice',
+    path: '/sample-invoice',
+    label: 'Sample Invoice',
+    aliases: ['/sample-delivery/invoice'],
+  },
+  {
+    tabId: 'Sample Invoice Print',
+    path: '/sample-invoice-print',
+    label: 'Sample Invoice Print / PDF',
+    aliases: ['/sample-delivery/print'],
+  },
+  {
+    tabId: 'Sample Register',
+    path: '/sample-register',
+    label: 'Sample Register',
+    aliases: ['/sample-delivery/register'],
+  },
 ];
 
 const ROUTE_BY_TAB_ID = new Map<string, AppRouteDefinition>();

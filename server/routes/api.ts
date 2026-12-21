@@ -31,6 +31,7 @@ import {
   deleteAuthUser,
   SessionTokenPayload,
 } from '../auth.ts';
+import { createSampleDeliveryRouter } from './sampleDelivery.ts';
 
 const router = Router();
 
@@ -1373,5 +1374,7 @@ router.delete('/table-layouts', requireAuth, requireAdmin, async (_req: Authenti
     res.status(500).json({ ok: false, error: 'Failed to reset table column layouts.' });
   }
 });
+
+router.use('/sample', createSampleDeliveryRouter({ getVerifiedSqlPool, requireAuth }));
 
 export default router;
